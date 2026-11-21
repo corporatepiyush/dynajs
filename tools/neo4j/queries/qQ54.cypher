@@ -1,0 +1,1 @@
+MATCH (a:Assign)-[:CHILD]->(x:Ident {i: 0})-[:REFERS]->(d), (a)-[:CHILD]->(c:Call {i: 1})-[:ARG {i: 0}]->(y:Ident)-[:REFERS]->(d) WHERE c.name =~ "\\w*realloc\\w*" MATCH (f:FuncDef {fid: a.fid}) WITH f, count(*) AS n RETURN [f.name, n] AS k;

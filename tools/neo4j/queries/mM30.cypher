@@ -1,0 +1,1 @@
+MATCH (s:Symbol)-[:HAS]->(a:Alloc) WITH a.Fn AS fn, count(a) AS n, sum(CASE WHEN coalesce(a.SizeExpr, '') CONTAINS 'sizeof' THEN 1 ELSE 0 END) AS w, count(DISTINCT s.Name) AS c RETURN [fn, n, w, c] AS k;

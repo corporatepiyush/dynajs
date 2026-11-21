@@ -1,0 +1,1 @@
+MATCH (l:Loop)-[:LBODY]->(b) WHERE l.path STARTS WITH "src/" MATCH (c:Call) WHERE c.fid = b.fid AND c.pre >= b.pre AND c.pre <= b.post AND c.name =~ "\\w*printf" RETURN DISTINCT l.path + ":" + toString(l.line) AS k;

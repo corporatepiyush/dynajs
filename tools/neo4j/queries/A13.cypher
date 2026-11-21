@@ -1,0 +1,1 @@
+MATCH (c:Call) WHERE c.path STARTS WITH 'src/' AND c.name IN ['localtime','gmtime','ctime','asctime','getpwnam','getpwuid','getgrnam','getgrgid','gethostbyname','gethostbyaddr','inet_ntoa','ttyname','getlogin'] RETURN DISTINCT c.path + ':' + toString(c.line) AS k;

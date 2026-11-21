@@ -1,0 +1,1 @@
+MATCH (c:Call) WHERE c.name IN ["fsync", "fdatasync"] AND c.fid IS NOT NULL WITH c.fid AS fid, count(*) AS n WHERE NOT EXISTS { MATCH (i:Ident {fid: fid, name: "F_FULLFSYNC"}) } MATCH (f:FuncDef {fid: fid}) RETURN [f.name, n] AS k;

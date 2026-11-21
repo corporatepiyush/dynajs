@@ -1,0 +1,1 @@
+MATCH (l:Loop)-[:LBODY]->(b) WHERE l.path STARTS WITH "src/" MATCH (d:Binary|Assign) WHERE d.fid = b.fid AND d.pre >= b.pre AND d.pre <= b.post AND d.op IN ["%", "%="] MATCH (d)-[:CHILD]->(r {i: 1}) WHERE NOT (r:NumLit AND r.name IN ["1","2","4","8","16","32","64","128","256","512","1024","4096"]) AND NOT r:SizeofT RETURN DISTINCT l.path + ":" + toString(l.line) AS k;

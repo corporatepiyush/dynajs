@@ -1,0 +1,1 @@
+MATCH (a:Symbol)-[c:CALLS]->(b:Symbol) WHERE c.sameModule = 0 MATCH (x:Module {cgid: a.ModuleID}), (y:Module {cgid: b.ModuleID}) WITH x, y, count(c) AS e, sum(c.n) AS n RETURN [x.name, y.name, e, n] AS k;

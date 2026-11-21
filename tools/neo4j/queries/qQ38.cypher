@@ -1,0 +1,1 @@
+MATCH (f:File)-[:DEFINES]->(s:Symbol)-[:HAS]->(x:Secret) WHERE NOT f.isTest AND s.IsGenerated = 0 AND NOT x.Value STARTS WITH '/' AND NOT x.Value CONTAINS '|' AND NOT x.Value CONTAINS '%' RETURN [s.Name, x.Line] AS k;

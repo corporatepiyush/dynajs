@@ -1,0 +1,1 @@
+MATCH (l:Loop)-[:LCOND]->(b) WHERE l.path STARTS WITH "src/" MATCH (c:Call) WHERE c.fid = b.fid AND c.pre >= b.pre AND c.pre <= b.post AND c.name IS NOT NULL AND NOT c.name =~ "[A-Z][A-Z0-9_]+" AND NOT c.name IN ["likely","unlikely"] RETURN DISTINCT l.path + ":" + toString(l.line) AS k;

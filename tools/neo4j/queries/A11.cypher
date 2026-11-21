@@ -1,0 +1,2 @@
+MATCH (c:Call) WHERE c.path STARTS WITH "src/" AND c.name IN ["open","openat"] AND EXISTS { MATCH (c)-[:ARG]->()-[:CHILD]->{0,}(x) WHERE x.name STARTS WITH "O_" } AND NOT EXISTS { MATCH (c)-[:ARG]->()-[:CHILD]->{0,}(x) WHERE x.name = "O_CLOEXEC" }
+AND NOT EXISTS { MATCH (x:Ident) WHERE x.fid = c.fid AND x.name IS NOT NULL AND toLower(x.name) CONTAINS "cloexec" } RETURN DISTINCT c.path + ":" + toString(c.line) AS k;

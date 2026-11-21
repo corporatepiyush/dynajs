@@ -1,0 +1,34 @@
+# tests/asan_suppressions.txt -- LeakSanitizer suppressions, for evidenced third-party one-time allocations only.
+# Used by: tests/ctest/run.sh --san (LSAN_OPTIONS for every san-engine target), test-net-hooks-leak, tools/fuzz.js;
+# tests/ssh/test_ssh_ssh_agent.js passes it to its BIN child. Leak checks run with ASAN_OPTIONS=detect_leaks=1
+# (LeakSanitizer is off by default under ASan on darwin). Any entry here must name a frame only Apple or vendor
+# code can carry, so an allocation by our code can never match it.
+#
+# dyld thread-local storage block, one per pool worker thread (11-29 audit, tests/ctest/run.sh --san test-pop3-api):
+#   Direct leak of 110560 byte(s) in 1 object(s) allocated from:
+#     #0 malloc (libclang_rt.asan_osx_dynamic.dylib)
+#     #1 _malloc_type_malloc_outlined (libsystem_malloc.dylib)
+#     #2 dyld::ThreadLocalVariables::instantiateVariable(...) (libdyld.dylib)
+#     #3 _tlv_get_addr (libdyld.dylib)
+#     #4 dyn_fiber_cur_set dyna-fiber.inc.c:132 <- first touch of a __thread variable on this thread
+#     #5 dyn_fiber_pool_work dyna-fiber.inc.c:401, #6 pool_run dyn-pool.c:806, #7 pool_worker dyn-pool.c:834
+# Not ours: libdyld allocates the block that holds every __thread variable of the image the first time a thread
+# touches one; the size is the image's whole TLV template, not anything the engine asked for. It cannot be freed by
+# us: dyld releases it only from that thread's exit destructor, and the shared pool's workers live for the process,
+# so at exit the block hangs off the thread's TSD slot, which LeakSanitizer on darwin does not scan as a root.
+# One block per worker thread, never per operation. Mutation: without this line test-pop3-api is red with exactly
+# this report and nothing else; every frame above #4 is libdyld, so an engine malloc stack never contains it.
+leak:dyld::ThreadLocalVariables::instantiateVariable
+#
+# libFuzzer's RSS-limit thread, once per fuzzer process (11-29 audit, tools/fuzz.js with detect_leaks=1, every target):
+#   Direct leak of 8 byte(s) in 1 object(s) allocated from:
+#     #0 operator new (libclang_rt.asan_osx_dynamic.dylib)
+#     #1-#2 std::__1::thread::thread<void (&)(fuzzer::Fuzzer*, unsigned long), ...> thread.h:224
+#     #3 fuzzer::StartRssThread(fuzzer::Fuzzer*, unsigned long) FuzzerDriver.cpp:326
+#     #4 fuzzer::FuzzerDriver FuzzerDriver.cpp:832, #5 main FuzzerMain.cpp:20
+#   Indirect leak of 48 byte(s): std::__1::__thread_struct::__thread_struct() (libc++) under the same frames.
+# Not ours: compiler-rt libFuzzer starts one detached std::thread for -rss_limit_mb before the first input; the
+# thread runs for the process lifetime and owns these two blocks through libc++'s thread-specific slot, which
+# LeakSanitizer on darwin does not scan as a root. Turning the thread off (-rss_limit_mb=0) would drop the RSS check.
+# Mutation: without this line every target in tools/fuzz.js stops at its first leak check with exactly this report.
+leak:fuzzer::StartRssThread

@@ -1,0 +1,1 @@
+MATCH (a:Assign {op: "="})-[:CHILD]->(x:Ident {i: 0}), (a)-[:CHILD]->(m:Member {op: "->", i: 1})-[:CHILD]->(y:Ident) WHERE x.name = y.name MATCH (l:Loop) WHERE l.fid = a.fid AND l.pre < a.pre AND l.post >= a.pre AND l.path STARTS WITH "src/" RETURN DISTINCT l.path + ":" + toString(l.line) AS k;

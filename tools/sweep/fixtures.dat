@@ -1,0 +1,358 @@
+A01possrc/modules/z/z-a.cvoid g(size_t k){ void* p = alloca(k); }
+A01negsrc/modules/z/z-a.c#define my_alloca(n) alloca(n)
+A01negsrc/modules/z/z-a.cvoid g(void){ p = my_alloca_free(); }
+A02possrc/modules/z/z-a.c    printf("n=%d\n", strlen(s));
+A02possrc/modules/z/z-a.c    JS_ThrowRangeError(ctx, "bad %ld", sizeof(x));
+A02negsrc/modules/z/z-a.c    printf("n=%zu\n", strlen(s));
+A02negsrc/modules/z/z-a.c    printf("n=%d\n", (int)strlen(s));
+A03possrc/modules/z/z-a.c    int n = strlen(s);
+A03possrc/modules/z/z-a.c    unsigned k = read(fd, b, sz);
+A03negsrc/modules/z/z-a.c    size_t n = strlen(s);
+A03negsrc/modules/z/z-a.c    int n = (int)strlen(s);
+A03negsrc/modules/z/z-a.c    ssize_t r = read(fd, b, sz);
+A07possrc/modules/z/z-a.c#if 0int x;#endif
+A07negsrc/modules/z/z-a.c#if 0x1#endif
+A07negsrc/modules/z/z-a.c#ifdef FOO#endif
+A09possrc/modules/z/z-a.c    assert(n++ < 4);
+A09possrc/modules/z/z-a.c    assert((p = get()) != NULL);
+A09negsrc/modules/z/z-a.c    assert(n <= 4 && p != NULL);
+A09negsrc/modules/z/z-a.c    assert(a == b);
+A09negsrc/modules/z/z-a.c    assert(x->y >= 0);
+A10possrc/modules/z/z-a.c    if (!strncmp(s, "content-type", 7)) x();
+A10possrc/modules/z/z-a.c    if (!memcmp(p, "GET ", 6)) x();
+A10possrc/modules/z/z-a.c    if (!strncasecmp("abc", s, 2)) x();
+A10negsrc/modules/z/z-a.c    if (!strncmp(s, "content-type", 12)) x();
+A10negsrc/modules/z/z-a.c    if (!memcmp(p, "GET ", 4)) x();
+A10negsrc/modules/z/z-a.c    if (!memcmp(p, "SQLite format 3", 16)) x();
+A10negsrc/modules/z/z-a.c    if (!strncmp(s, "a\nb", 3)) x();
+A11possrc/modules/z/z-a.cint f(const char* p){    int fd = open(p, O_RDONLY);    return fd;}
+A11negsrc/modules/z/z-a.cint f(const char* p){    int fd = open(p, O_RDONLY | O_CLOEXEC);    return fd;}
+A11negsrc/modules/z/z-a.cint f(void){    int fd = open(p, O_RDONLY);    fcntl(fd, F_SETFD, FD_CLOEXEC);    return fd;}
+A12possrc/modules/z/z-a.cint f(void){    int s = socket(AF_INET, SOCK_STREAM, 0);    return s;}
+A12negsrc/modules/z/z-a.cint f(void){    int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);    return s;}
+A12negsrc/modules/z/z-a.cint f(void){    int p[2];    pipe(p);    set_cloexec(p[0]);    return 0;}
+A13possrc/modules/z/z-a.c    struct tm* t = gmtime(&now);
+A13possrc/modules/z/z-a.c    struct tm* t = localtime(&now);
+A13possrc/modules/z/z-a.c#ifndef _WIN32    x();#else    y();#endif    tm = gmtime(&t);
+A13negsrc/modules/z/z-a.c#if defined(_WIN32)    tm = gmtime(&t);#else    gmtime_r(&t, &b);#endif
+A13negsrc/modules/z/z-a.c#ifndef _WIN32    gmtime_r(&t, &b);#else    tm = gmtime(&t);#endif
+A13negsrc/modules/z/z-a.c    strerror_r(errno, b, sizeof b);
+A13negsrc/modules/z/z-a.c    localtime_r(&now, &tm);
+A13negsrc/modules/z/z-a.c    my_strerror(x);
+A14possrc/modules/z/z-a.c    int r = rand() % 10;
+A14possrc/modules/z/z-a.c    srand(time(NULL));
+A14negsrc/modules/z/z-a.c    js_random_bytes(b, 8);
+A14negsrc/modules/z/z-a.c    uint32_t r = xrand(s);
+A15possrc/modules/z/z-a.c    JS_Call(ctx, fn, JS_UNDEFINED, 0, NULL);
+A15possrc/modules/z/z-a.c    (void)JS_GetException(ctx);
+A15negsrc/modules/z/z-a.c    JS_FreeValue(ctx, JS_Call(ctx, fn, JS_UNDEFINED, 0, NULL));
+A15negsrc/modules/z/z-a.c    v = JS_GetException(ctx);
+A15negsrc/modules/z/z-a.c    return JS_NewObject(ctx);
+A15negsrc/modules/z/z-a.c    JS_DupValue(ctx, argv[0]);
+A15negsrc/modules/z/z-a.c    f(ctx,        JS_ToString(ctx, v),        x);
+A16possrc/modules/z/z-a.cvoid f(JSContext* ctx){    char* p = js_malloc(ctx, 8);    free(p);}
+A16possrc/modules/z/z-a.cvoid f(JSContext* ctx){    char* p = strdup(s);    js_free(ctx, p);}
+A16negsrc/modules/z/z-a.cvoid f(JSContext* ctx){    char* p = js_malloc(ctx, 8);    js_free(ctx, p);}
+A16negsrc/modules/z/z-a.cvoid f(void){    char* p = malloc(8);    free(p);}
+A19possrc/modules/z/z-a.cint f(size_t n){    if (n < 0)        return -1;    return 0;}
+A19possrc/modules/z/z-a.cint f(void){    uint32_t k = g();    if (k >= 0) return 1;    return 0;}
+A19negsrc/modules/z/z-a.cint f(ssize_t n){    if (n < 0)        return -1;    return 0;}
+A19negsrc/modules/z/z-a.cint f(size_t* p){    if (p < 0) return 1;    return 0;}
+A19negsrc/modules/z/z-a.cint f(unsigned c){    if ((int)c < 0) return 1;    return 0;}
+A20possrc/modules/z/z-a.cvoid f(void){    pid_t p = fork();    if (p == 0) {        execvp(a[0], a);        exit(127);    }}
+A20negsrc/modules/z/z-a.cvoid f(void){    pid_t p = fork();    if (p == 0) {        execvp(a[0], a);        _exit(127);    }}
+A21possrc/modules/z/z-a.cvoid f(JSContext* ctx){    JSValue ex = ctx->rt->current_exception;    ctx->rt->current_exception = JS_UNINITIALIZED;    g(ctx);    ctx->rt->current_exception = ex;}
+A21negsrc/modules/z/z-a.cvoid f(JSContext* ctx){    JSValue ex = ctx->rt->current_exception;    BOOL u = ctx->rt->current_exception_is_uncatchable;    ctx->rt->current_exception = JS_UNINITIALIZED;    g(ctx);    ctx->rt->current_exception = ex;    ctx->rt->current_exception_is_uncatchable = u;}
+A21negsrc/modules/z/z-a.cvoid t(JSRuntime* rt, JSValue obj){    rt->current_exception = obj;}
+A22possrc/modules/z/z-a.cstatic JSValue h(JSContext* ctx, JSObject* p){    return p->u.cfunc.c_function.generic(ctx, JS_UNDEFINED, 0, NULL);}
+A22negsrc/modules/z/z-a.cstatic JSValue h(JSContext* ctx, JSObject* p, double a){    return JS_NewFloat64(ctx, p->u.cfunc.c_function.f_f(a));}
+A22negsrc/modules/z/z-a.cstatic JSValue js_call_c_function(JSContext* ctx, JSObject* p){    return p->u.cfunc.c_function.generic(ctx, JS_UNDEFINED, 0, NULL);}
+A22negsrc/modules/z/z-a.cstatic JSValue h(JSContext* ctx, JSObject* mf_cf){    return mf_cf->u.cfunc.c_function.generic(ctx, JS_UNDEFINED, 0, NULL);}
+A23possrc/modules/z/z-a.c    e = JS_GetException(ctx);    JS_FreeValue(ctx, JS_Call(ctx, reject, JS_UNDEFINED, 1, &e));    JS_FreeValue(ctx, e);    return promise;
+A23negsrc/modules/z/z-a.c    JS_FreeValue(ctx, JS_Call(ctx, abort, JS_UNDEFINED, 1, &exc));    if (JS_HasException(ctx))        JS_FreeValue(ctx, JS_GetException(ctx));
+A23negsrc/modules/z/z-a.c    r = JS_Call(ctx, reject, JS_UNDEFINED, 1, &e);    if (JS_IsException(r))        dyn_exc_drop(ctx);    else        JS_FreeValue(ctx, r);
+A27possrc/modules/z/z-a.c    r = dyn_res_wrap(ctx, new_target, vec_class_id, w, vec_dispose);    if (JS_IsException(r))        vec_dispose(w);    return r;
+A27possrc/modules/z/z-a.c    obj = dyn_res_wrap(ctx, JS_UNDEFINED, cid, s, hc_sr_dispose);    if (JS_IsException(obj)) {        free(heap);        free(s);        return -1;    }
+A27possrc/modules/z/z-a.c    obj = dyn_res_wrap(ctx, JS_UNDEFINED, ai_results_class_id, s, ai_br_dispose);    if (JS_IsException(obj))        ai_br_unref(s);    return obj;
+A27possrc/modules/z/z-a.c    obj = dyn_res_wrap(ctx, JS_UNDEFINED, wgm_class_id, w, wgm_dispose);    if (JS_IsException(obj)) {        wg_glue_free(w->g);        wgm_free(w);        goto out;    }
+A27negsrc/modules/z/z-a.c    obj = dyn_res_wrap(ctx, JS_UNDEFINED, cid, s, hc_sr_dispose);    if (JS_IsException(obj)) {        free(s->buf.data);        return -1;    }
+A27negsrc/modules/z/z-a.c    r = dyn_res_wrap(ctx, new_target, vec_class_id, w, vec_dispose);    return r;
+A27negsrc/modules/z/z-a.c    obj = dyn_res_wrap(ctx, JS_UNDEFINED, cid, s, hc_sr_dispose);    if (JS_IsException(obj)) {        free(heap);        return -1;    }
+A27negsrc/modules/z/z-a.c    obj = dyn_res_wrap(ctx, nt, dyn_cr_class_id, c, cr_dispose);    if (JS_IsException(obj))        return obj;    free(c);
+A28possrc/modules/z/z-a.c    tc = js_malloc(ctx, n);    if (tc) {        memcpy(tc, a, n);        goto done;    }
+A28possrc/modules/z/z-a.c    np = js_realloc(ctx, p->prop, sz);    if (np)        p->prop = np;
+A28possrc/modules/z/z-a.c    JSValue* nv = js_malloc(ctx, n);                \    if (nv) {                                       \        S->tc_pending = 1;                          \    }
+A28negsrc/modules/z/z-a.c    tc = js_malloc_rt(ctx->rt, n);    if (tc) {        memcpy(tc, a, n);        goto done;    }
+A28negsrc/modules/z/z-a.c    p = js_malloc(ctx, n);    if (!p)        return -1;
+A28negsrc/modules/z/z-a.c    ptr = js_malloc(ctx, n + 1);    if (ptr) {        memcpy(ptr, s, n);    }    return ptr;
+A28negsrc/modules/z/z-a.c    a1 = js_realloc_rt(ctx->rt, a, sz);    if (a1)        a = a1;
+A29possrc/modules/z/z-a.cstatic Site* js_object_presize_fill(JSContext* ctx, Site* st){    st->f = js_malloc(ctx, 8);    return st;}
+A29negsrc/modules/z/z-a.cstatic Site* js_object_presize_fill(JSContext* ctx, Site* st){    st->f = js_malloc_rt(ctx->rt, 8);    return st;}
+A29negsrc/modules/z/z-a.cstatic int js_object_make(JSContext* ctx, Site* st){    st->f = js_malloc(ctx, 8);    return st->f ? 0 : -1;}
+A30possrc/modules/z/z-a.c    p = dyn_fiber_start(ctx, dyn_async_offload_entry, j);    return p;
+A30possrc/modules/z/z-a.c    p = dyn_fiber_start(ctx, kdf_entry, j);    prev_cur = prev;    st->sync = 0;    return p;
+A30negsrc/modules/z/z-a.c    p = dyn_fiber_start(ctx, nn_job_entry, j);    if (JS_IsException(p))        nn_job_release(ctx, j);    return p;
+A30negsrc/modules/z/z-a.c    promise = dyn_fiber_start(ctx, svg_entry, j);    if (JS_IsException(promise))        svg_job_free(j);    return promise;
+A31possrc/modules/libc/libc-event-loop.cint js_os_poll(JSContext* ctx){    if (js_loop_run_posts(ctx, ts, 0))        return 0;    return 1;}
+A31negsrc/modules/libc/libc-event-loop.cint js_os_poll(JSContext* ctx){    if (js_loop_run_posts(ctx, ts, 0))        return JS_HasUncatchableException(ctx) ? JS_LOOP_JOB_ERROR : 0;    return 1;}
+A31negsrc/modules/libc/libc-event-loop.cint js_os_poll(JSContext* ctx){    js_loop_run_posts(ctx, ts, 1);    goto done;done:    return 0;}
+A31negsrc/modules/libc/libc-event-loop.cint js_std_loop_wait_posts(JSContext* ctx){    if (js_loop_run_posts(ctx, ts, 0))        return 1;    return 0;}
+C07possrc/modules/z/z.d.ts/** a. *function f(): void;/** b */function g(): void;
+C07possrc/modules/z/z.d.ts/** never closedfunction f(): void;
+C07negsrc/modules/z/z.d.ts/** a. */function f(): void;/** b */function g(): void;
+C08possrc/modules/z/z.d.ts    class P {        /** a */        readonly pending: number;        readonly ready: boolean;        readonly pending: number;    }
+C08possrc/modules/z/z.d.tsinterface O {    a?: number;    b: { a: string };    a?: number;}
+C08negsrc/modules/z/z.d.ts    class P {        readonly pending: number;        static pending: number;        query(s: string): void;        query(s: string, p: unknown[]): void;        opts: { pending: number; x: { pending: number } };    }
+C08negsrc/modules/z/z.d.tsinterface A {}interface B { a: number }interface C { a: number }
+C08negsrc/modules/z/z.d.ts    class G {        seal(n: number,             aad?: string): void;        open(n: number,             aad?: string): void;    }
+C04possrc/modules/z/z.d.ts/** a *  b *  c */function f(): void;
+C04negsrc/modules/z/z.d.ts/** a *  b */function f(): void;
+C04negsrc/modules/z/z.d.ts/** one */
+C05possrc/modules/z/z.d.ts/** Reads it; throws on I/O error. */function read(p: string): Promise<string>;
+C05negsrc/modules/z/z.d.ts/** Reads it; rejects on I/O error. */function read(p: string): Promise<string>;
+C05negsrc/modules/z/z.d.ts/** Reads it; throws on I/O error. */function readSync(p: string): string;
+F19postests/z/test_z.jsos.symlink("x", "NULL");
+F19postests/z/test_z.jsawait writeFile('out.txt', s);
+F19postests/z/test_z.jsos.mkdir("scratch");
+F19postests/z/test_z.jsos.rename(p, "b");
+F19negtests/z/test_z.jsos.symlink("seed.txt", `${T}/l`);
+F19negtests/z/test_z.jswriteFile("/tmp/x", s);
+F19negtests/z/test_z.jsos.mkdir(dir + "/a");
+F19negtests/z/test_z.jsos.symlink("seed.txt", link);
+F19negtests/z/test_z.jsawait c.rename("a", "b");
+E04postests/z/test_z.jsawait new Promise((r) => setTimeout(r, 500));
+E04postests/z/test_z.jsos.sleep(300);
+E04postests/z/test_z.jsawait sleep(250);
+E04negtests/z/test_z.jsawait new Promise((r) => setTimeout(r, 50));
+E04negtests/z/test_z.jssetTimeout(() => { throw new Error('hang'); }, 5000);
+E04negtests/z/test_z.jsawait sleep(10);
+E05postests/z/test_z.jsconst srv = net.listen({ port: 18080 });
+E05postests/z/test_z.jsconst s = serve({ host: '127.0.0.1', port: 9123 }, h);
+E05postests/z/test_z.jssrv.listen(8080);
+E05negtests/z/test_z.jsconst srv = net.listen({ port: 0 });
+E05negtests/z/test_z.jsconst p = PG_PORT;
+E05negtests/z/test_z.jsx = 'localhost:80';
+E05negtests/z/test_z.js// listens on serve({ port: 9123 })
+E05negtests/z/test_z.jsawait fetch('http://127.0.0.1:9123/x');
+E05negtests/z/test_z.jsTCPServer.connect({ host: 'h', port: 54321 });
+F20pos.agent-work/work9/tmp/z.shset -ursync -a --files-from=- $M/ $W/
+F20pos.agent-work/work9/tmp/z.shfor f in $KEEP; do cp $f k/; done
+F20pos.agent-work/work9/tmp/z.sh#!/bin/zshecho hi
+F20pos.agent-work/work9/tmp/z.sh#!/usr/bin/env zshfor f in $Ldo :; done
+F20neg.agent-work/work9/tmp/z.sh#!/usr/bin/env bashrsync -a a b
+F20neg.agent-work/work9/tmp/z.sh#!/opt/homebrew/bin/bashfor f in $KEEP; do :; done
+F20neg.agent-work/work9/tmp/z.shfor f in "${arr[@]}"; do :; done
+F20neg.agent-work/work9/tmp/z.shfor i in 1 2 3; do :; done
+F20neg.agent-work/work9/tmp/z.shecho rsyncing
+F21postests/postgres/test_x.jsimport { ensurePostgres } from "../lib/services.js";const PG_PORT = 55432;
+F21postests/postgres/test_x.jsimport { ensureRedis } from "../lib/services.js";const r = new Redis({ port: 56379 });
+F21negtests/postgres/test_x.jsimport { ensurePostgres, PG_PORT } from "../lib/services.js";const p = PG_PORT;
+F21negtests/postgres/test_x.jsconst PG_PORT = 55432;
+F21negtests/postgres/test_x.jsimport { ensureRedis } from "../lib/services.js";// redis on 56379
+F25postests/lib/dyn-isweep.hstatic int f(void){    pid_t p = fork();    return p;}
+F25postests/lib/dyn-isweep.h    pid = vfork();
+F25negtests/lib/dyn-isweep.h    if (posix_spawn(&pid, exe, &fa, &at, argv, environ) != 0)
+F25negtests/lib/dyn-isweep.h// never fork: see header
+F25negtests/lib/dyn-isweep.hstatic int forked;
+F23postests/z/test_z.cASAN_OPTIONS=detect_leaks=0 ./.obj/t
+F23postests/z/test_z.c    const p = new sys.Spawn("bash", ["-c", `ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 ${cmd}`]);
+F23postests/z/test_z.cexport UBSAN_OPTIONS="halt_on_error=0:print_stacktrace=1"
+F23postests/z/test_z.cASAN_OPTIONS=malloc_context_size=5:quarantine_size_mb=64 x
+F23postests/z/test_z.cASAN_OPTIONS=detect_stack_use_after_return=0 x
+F23postests/z/test_z.cUBSAN_OPTIONS=suppressions=ub.supp x
+F23postests/z/test_z.cLSAN_OPTIONS=suppressions=other.txt x
+F23postests/z/test_z.cenv: { ASAN_OPTIONS: "detect_leaks=false" }
+F23postests/z/test_z.c./fuzz_x -detect_leaks=0 corpus
+F23postests/z/test_z.ccc -fsanitize=address -fsanitize-recover=address t.c
+F23postests/z/test_z.ccc -fsanitize=address,undefined -fno-sanitize=alignment t.c
+F23postests/z/test_z.c    __lsan_disable();
+F23postests/z/test_z.c__attribute__((no_sanitize("address"))) static void f(void) {}
+F23postests/z/test_z.cASAN_OPTIONS=detect_odr_violation=0 x
+F23postests/z/test_z.cTSAN_OPTIONS="halt_on_error=0 report_signal_unsafe=0" ./t
+F23postests/z/test_z.cexport TSAN_OPTIONS='report_thread_leaks=0'
+F23postests/z/test_z.cTSAN_OPTIONS=suppressions=tsan.supp ./t
+F23postests/z/test_z.cenv: { TSAN_OPTIONS: "detect_deadlocks=0" }
+F23negtests/z/test_z.cexport ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}detect_leaks=1"
+F23negtests/z/test_z.cASAN_OPTIONS=detect_leaks=1:abort_on_error=1 x
+F23negtests/z/test_z.cexport UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
+F23negtests/z/test_z.cLSAN_OPTIONS=suppressions=tests/asan_suppressions.txt x
+F23negtests/z/test_z.c  export LSAN_OPTIONS="suppressions=$PWD/tests/asan_suppressions.txt${LSAN_OPTIONS:+:$LSAN_OPTIONS}"
+F23negtests/z/test_z.ccc -fsanitize=address,undefined -fno-sanitize-recover=all t.c
+F23negtests/z/test_z.cTSAN_OPTIONS="halt_on_error=0" ./t
+F23negtests/z/test_z.cTSAN_OPTIONS=halt_on_error=1 ./t
+F23negtests/z/test_z.cTSAN_OPTIONS="halt_on_error=0 second_deadlock_stack=1" ./t
+F23negtests/z/test_z.cASAN_OPTIONS=$s "$O/dynajs" -e 1
+F23negtests/z/test_z.cif (sys.getEnv("ASAN_OPTIONS")) skip();
+F23negtests/z/test_z.cASAN_OPTIONS=malloc_context_size=30 x
+F23negtests/z/test_z.c./fuzz_x -detect_leaks=1 corpus
+F24pos.agent-work/manual-run/z.shASAN_OPTIONS=detect_leaks=0 ./.obj/t
+F24pos.agent-work/manual-run/z.sh    const p = new sys.Spawn("bash", ["-c", `ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 ${cmd}`]);
+F24pos.agent-work/manual-run/z.shexport UBSAN_OPTIONS="halt_on_error=0:print_stacktrace=1"
+F24pos.agent-work/manual-run/z.shASAN_OPTIONS=malloc_context_size=5:quarantine_size_mb=64 x
+F24neg.agent-work/manual-run/z.shexport ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}detect_leaks=1"
+F24neg.agent-work/manual-run/z.shASAN_OPTIONS=detect_leaks=1:abort_on_error=1 x
+F24neg.agent-work/manual-run/z.shexport UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1"
+F24neg.agent-work/manual-run/z.shLSAN_OPTIONS=suppressions=tests/asan_suppressions.txt x
+F01postools/z.sh#!/bin/bashecho hi
+F01negtools/z.sh#!/usr/bin/env bashecho hi
+F01negtools/z.shecho x#!/bin/bash
+F02postools/z.shsetopt nullglob
+F02postools/z.shecho ${(j:,:)arr}
+F02negtools/z.shshopt -s nullglob
+F02negtools/z.shecho ${arr[@]}
+F03postools/z.shfor i in $(seq 1 1000000); do :; done
+F03negtools/z.shfor i in $(seq 1 100); do :; done
+F04postools/z.shls | head -n -2
+F04negtools/z.shls | head -n 2
+F04negtools/z.shls | head -5
+F05postools/z.shsed -i 's/a/b/' f
+F05postools/z.shsed -E -i -e 's/a/b/' f
+F05negtools/z.shsed -i.bak 's/a/b/' f
+F05negtools/z.shsed -i '' 's/a/b/' f
+F05negtools/z.shsed 's/a/b/' f
+F06postools/z.shout=/tmp/x.log
+F06postools/z.shconst p = "/tmp/sock";
+F06negtools/z.shout=$TMPDIR/x.log
+F06negtools/z.shconst p = root + "/tmp/sock";
+F06negtools/z.shrm -rf ./tmp/t
+F07postools/z.shpython3 -c 'print(1)'
+F07postools/z.sh#!/usr/bin/env python3
+F07negtools/z.shecho pythonic
+F07negtools/z.sh# python-free
+F08postools/z.shlocal out=$(run)rc=$?
+F08postools/z.shecho "$(run)"[ $? -eq 0 ]
+F08postools/z.shx=$(run) | tee f; rc=$?
+F08negtools/z.shout=$(run)rc=$?
+F08negtools/z.shlocal outout=$(run); rc=$?
+F16postools/z.shecho "$(run)"; rc=$?
+F16postools/z.shout=$(run) || true; rc=$?
+F16postools/z.shecho "got $(run) rc=$?"
+F16postools/z.shx=$(run) | tee f; rc=$?
+F16postools/z.shlocal o=$(run); rc=$?
+F16negtools/z.shout=$(run); rc=$?
+F16negtools/z.shrc=$?; out=$(next)
+F16negtools/z.shn=$((n+1)); rc=$?
+F16negtools/z.shecho '$(x) $?'
+F16negtools/z.sh[ $? -eq 0 ] && v=$(f)
+F16negtools/z.shout="$(run 2>&1)"; rc=$?
+F10postools/z.shgrep -P '\d+' f
+F10postools/z.shgrep -oP 'x' f
+F10negtools/z.shgrep -E '[0-9]+' f
+F11postools/z.sht=$(date +%s%N)
+F11negtools/z.sht=$(date +%s)
+F11negtools/z.sht=$(gdate +%s%N)
+F12postools/z.shsz=$(stat -c %s f)
+F12negtools/z.shsz=$(stat -f %z f 2>/dev/null || stat -c %s f)
+F13postools/z.shfind . -name x -printf '%p\n'
+F13negtools/z.shfind . -name x -print
+F14postools/z.shj=$(nproc)
+F14negtools/z.shj=$(nproc 2>/dev/null || sysctl -n hw.ncpu)
+F15postools/z.shtimeout 5 ./x
+F15negtools/z.shtimeout() { perl -e 'alarm shift; exec @ARGV' "$@"; }timeout 5 ./x
+F27postools/agent/z.sh#!/usr/bin/env bashpkill -f dynajs
+F27postools/agent/z.sh#!/usr/bin/env bashkillall redis-server
+F27postools/agent/z.sh#!/usr/bin/env bashwhile [ ! -f done ]; do    sleep 1done
+F27postools/agent/z.sh#!/usr/bin/env bashuntil [ -f x ]; do sleep 0.5; done
+F27postools/agent/z.sh#!/usr/bin/env bashfor i in 1 2; do    while ! ok; do        sleep 1    donedone
+F27postools/agent/z.sh#!/usr/bin/env bash./server &echo started
+F27postools/agent/z.sh#!/usr/bin/env bash/usr/bin/pkill -f dynajs
+F27postools/agent/z.sh#!/usr/bin/env bashecho "call wait later"./server &echo started
+F27postools/agent/z.sh#!/usr/bin/env bashwait./server &echo started
+F27postools/agent/z.sh#!/usr/bin/env bash./server &echo "we wait here"
+F27postools/agent/z.sh#!/usr/bin/env bashbash <<EOFpkill -f xEOF
+F27postools/agent/z.sh#!/usr/bin/env bashcat <<'EOF' | bash -spkill -f xEOF
+F27postools/agent/z.sh#!/usr/bin/env bashcat <<EOFxEOFpkill -f y
+F27negtools/agent/z.sh#!/usr/bin/env bashpkill -TERM -P "$j" 2>/dev/null
+F27negtools/agent/z.sh#!/usr/bin/env bashsleep 1echo x
+F27negtools/agent/z.sh#!/usr/bin/env bash./server & pid=$!wait $pid
+F27negtools/agent/z.sh#!/usr/bin/env bashmake 2>&1 | tee x && echo ok &>/dev/null
+F27negtools/agent/z.sh#!/usr/bin/env bash# pkill -f xecho "a & b"
+F27negtools/agent/z.sh#!/usr/bin/env bashfor f in a b; do    echo $fdonesleep 2
+F27negtools/agent/z.sh#!/usr/bin/env bashfor i in 1 2 3; do sleep 0.5; done
+F27negtools/agent/z.sh#!/usr/bin/env bashwhile read -r l; do    echo $ldone < fsleep 1
+F27negtools/agent/z.sh#!/usr/bin/env bash./server & pid=$!bash .agent-work/manual-run/wait-for.sh --pid $pid --timeout 9
+F27negtools/agent/z.sh#!/usr/bin/env bashpkill -s TERM -P $$
+F27negtools/agent/z.sh#!/usr/bin/env bashpkill --signal TERM -P "$j"
+F27negtools/agent/z.sh#!/usr/bin/env bashcat > x.tsv <<EOFa&bpkill -f xEOFecho ok
+F27negtools/agent/z.sh#!/usr/bin/env bashcat <<-'END' | tee y	sleep 1 &	ENDecho ok
+F27jsPostools/z.jsconst r = sys.Exec("bash", ["-c", "pkill -f redis-server"]);
+F27jsPostools/z.jssys.Exec("killall", ["x"]);
+F27jsPostools/z.jssys.Exec("/usr/bin/pkill", ["-f", "x"]);
+F27jsPostools/z.jssys.Exec("pkill", ["-f", "x -P 1"]);
+F27jsNegtools/z.jsconst sleepMs = a & b;for (;;) { sleep(1); }
+F27jsNegtools/z.jsconst pkill = 1;
+F27jsNegtools/z.jssys.Exec("bash", ["-c", "pkill -TERM -P " + pid]);
+F27jsNegtools/z.jssys.Exec("pkill", ["-TERM", "-P", String(pid)]);
+F27jsNegtools/z.jssys.Exec("/usr/bin/pkill", ["--signal", "KILL", "-P", String(pid)]);
+F28pos.agent-work/manual-run/z.sh#!/usr/bin/env bashpkill -f dynajs
+F28pos.agent-work/manual-run/z.sh#!/usr/bin/env bashkillall redis-server
+F28pos.agent-work/manual-run/z.sh#!/usr/bin/env bashwhile [ ! -f done ]; do    sleep 1done
+F28pos.agent-work/manual-run/z.sh#!/usr/bin/env bashuntil [ -f x ]; do sleep 0.5; done
+F28pos.agent-work/manual-run/z.sh#!/usr/bin/env bashfor i in 1 2; do    while ! ok; do        sleep 1    donedone
+F28pos.agent-work/manual-run/z.sh#!/usr/bin/env bash./server &echo started
+F28pos.agent-work/manual-run/z.sh#!/usr/bin/env bash/usr/bin/pkill -f dynajs
+F28pos.agent-work/manual-run/z.sh#!/usr/bin/env bashecho "call wait later"./server &echo started
+F28pos.agent-work/manual-run/z.sh#!/usr/bin/env bashwait./server &echo started
+F28pos.agent-work/manual-run/z.sh#!/usr/bin/env bash./server &echo "we wait here"
+F28pos.agent-work/manual-run/z.sh#!/usr/bin/env bashbash <<EOFpkill -f xEOF
+F28pos.agent-work/manual-run/z.sh#!/usr/bin/env bashcat <<'EOF' | bash -spkill -f xEOF
+F28pos.agent-work/manual-run/z.sh#!/usr/bin/env bashcat <<EOFxEOFpkill -f y
+F28neg.agent-work/manual-run/z.sh#!/usr/bin/env bashpkill -TERM -P "$j" 2>/dev/null
+F28neg.agent-work/manual-run/z.sh#!/usr/bin/env bashsleep 1echo x
+F28neg.agent-work/manual-run/z.sh#!/usr/bin/env bash./server & pid=$!wait $pid
+F28neg.agent-work/manual-run/z.sh#!/usr/bin/env bashmake 2>&1 | tee x && echo ok &>/dev/null
+F28neg.agent-work/manual-run/z.sh#!/usr/bin/env bash# pkill -f xecho "a & b"
+F28neg.agent-work/manual-run/z.sh#!/usr/bin/env bashfor f in a b; do    echo $fdonesleep 2
+F28neg.agent-work/manual-run/z.sh#!/usr/bin/env bashfor i in 1 2 3; do sleep 0.5; done
+F28neg.agent-work/manual-run/z.sh#!/usr/bin/env bashwhile read -r l; do    echo $ldone < fsleep 1
+F28neg.agent-work/manual-run/z.sh#!/usr/bin/env bash./server & pid=$!bash .agent-work/manual-run/wait-for.sh --pid $pid --timeout 9
+F28neg.agent-work/manual-run/z.sh#!/usr/bin/env bashpkill -s TERM -P $$
+F28neg.agent-work/manual-run/z.sh#!/usr/bin/env bashpkill --signal TERM -P "$j"
+F28neg.agent-work/manual-run/z.sh#!/usr/bin/env bashcat > x.tsv <<EOFa&bpkill -f xEOFecho ok
+F28neg.agent-work/manual-run/z.sh#!/usr/bin/env bashcat <<-'END' | tee y	sleep 1 &	ENDecho ok
+G01postools/z.js./dynajs --memory-limit 1m x.js
+G01postools/z.jsJS_SetMemoryLimit(rt, 0);
+G01postools/z.jssee dynajsc output
+G01postools/z.jsExec("./dynajs", ["--strict", f])
+G01negtools/z.js./dynajs x.js
+G01negtools/z.jsmemory limit
+G01negtools/z.jsnode --strict x.js
+A26possrc/modules/z/z-a.cstatic int dec(src_t* s, out_t* o){    uint32_t n = rd_u32(s);    o->v = malloc(n * 8);    return 0;}
+A26possrc/modules/z/z-a.cstatic int dec(src_t* s, out_t* o){    uint64_t cnt;    if (dyn_ds_src_le(s, 4, &cnt) < 0)        return -1;    o->v = js_malloc(ctx, cnt * 2);    return 0;}
+A26possrc/modules/z/z-a.cstatic int dec(const uint8_t* p, out_t* o){    size_t n = *p++;    o->s = calloc(n, 4);    return 0;}
+A26possrc/modules/z/z-a.cstatic int dec(src_t* s, out_t* o){    uint32_t n = rd_u32(s);    if (n == 0)        return -1;    o->v = malloc(n * 8);    return 0;}
+A26possrc/modules/z/z-a.cstatic int dec(JSContext* ctx, src_t* s, out_t* o){    uint32_t n = rd_u32(s);    if (n > 0)        o->v = js_mallocz(ctx, n * 8);    return 0;}
+A26possrc/modules/z/z-a.cstatic int dec(src_t* s, out_t* o){    uint32_t n = rd_u32(s);    int ok = n != 0 ? 1 : 0;    o->v = malloc(n * 8);    return ok;}
+A26negsrc/modules/z/z-a.cstatic int dec(src_t* s, out_t* o){    uint32_t n = rd_u32(s);    if (n * 8 > s->left(s->ud))        return -1;    o->v = malloc(n * 8);    return 0;}
+A26negsrc/modules/z/z-a.cstatic int dec(src_t* s, out_t* o){    uint64_t cnt;    if (dyn_ds_src_le(s, 4, &cnt) < 0 || s->charge(s->ud, cnt * 2) < 0)        return -1;    o->v = js_malloc(ctx, cnt * 2);    return 0;}
+A26negsrc/modules/z/z-a.cstatic int f(out_t* o, size_t n){    o->v = malloc(n);    return 0;}
+A26negsrc/modules/z/z-a.cstatic int dec(src_t* s, out_t* o){    uint32_t n = rd_u32(s);    o->v = malloc(sizeof(*o->v));    o->v->n = n;    return 0;}
+A26negsrc/modules/z/z-a.cstatic int dec(src_t* s, out_t* o){    uint64_t cnt;    if (dyn_ds_src_le(s, 4, &cnt) < 0 || cnt > MAX_CNT)        return -1;    o->v = malloc(cnt * 2);    return 0;}
+A26negsrc/modules/z/z-a.cstatic int dec(src_t* s, out_t* o){    uint32_t n;    if ((n = rd_u32(s)) > MAX_N)        return -1;    o->v = malloc(n * 8);    return 0;}
+A26negsrc/modules/z/z-a.cstatic int dec(src_t* s, out_t* o){    uint32_t n = rd_u32(s);    size_t sz = n <= s->avail ? n : 0;    o->v = malloc(sz + n);    return 0;}
+A25possrc/core/ds/ds-z.c    h = dyn_xxh64((const uint8_t*)k.p, k.n, 0);
+A25possrc/core/ds/ds-z.c    return dyn_cms_new_seeded(w, d, 0x9e3779b9u);
+A25possrc/core/ds/ds-z.c    s = XXH3_64bits_withSeed(p, n, 42);
+A25negsrc/core/ds/ds-z.c    h = dyn_xxh64((const uint8_t*)k.p, k.n, b->seed);
+A25negsrc/core/ds/ds-z.cuint64_t dyn_xxh64(const uint8_t* p, size_t n, uint64_t seed);
+A25negsrc/core/ds/ds-z.c    return dyn_cms_new_seeded(w, d, seed);
+A25negsrc/core/ds/ds-z.c    n = hash_count(t, 0, k);
+F17postools/z.shT="test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a test-a "
+F17postools/z.sh  ( case $t in test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-a|test-b) x ;; esac
+F17postools/z.shfor t in a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test a-test ; do :; done
+F17negtools/z.shT="test-atest-b"
+F17negtools/z.sh    printf -- '\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000' > f
+F17negtools/z.shecho xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+F18postools/z.sha<<<<<<< oursb=======c>>>>>>> theirs
+F18postools/z.shx=======y
+F18negtools/z.shs = '<<<<<<< ours';
+F18negtools/z.shecho =======x
+F18negtools/z.sh# ======== heading
+A32possrc/modules/z/z-a.cvoid f(JSContext* ctx){    const char* h = u ? js_strdup(ctx, "x") : JS_ToCString(ctx, v);    JS_FreeCString(ctx, h);}
+A32possrc/modules/z/z-a.cvoid f(JSContext* ctx){    const char* h;    if (u)        h = js_strdup(ctx, "x");    else        h = dyn_nat_cstring_nonul(ctx, v, "h");}
+A32possrc/modules/z/z-a.cvoid f(JSContext* ctx){    s->name = js_mallocz(ctx, 4);    s->name = JS_AtomToCString(ctx, a);}
+A32negsrc/modules/z/z-a.cvoid f(JSContext* ctx){    char* a = js_strdup(ctx, "x");    const char* b = JS_ToCString(ctx, v);    js_free(ctx, a);    JS_FreeCString(ctx, b);}
+A32negsrc/modules/z/z-a.cvoid f(JSContext* ctx){    const char* s = JS_ToCString(ctx, v);    char* d = js_strdup(ctx, s);    if (d == JS_ToCString(ctx, v))        return;}
+A32negsrc/modules/z/z-a.cvoid f(JSContext* ctx){    const char* h = JS_ToCString(ctx, v);}void g(JSContext* ctx){    char* h = js_strdup(ctx, "x");}
+A32negsrc/modules/z/z-a.cvoid f(JSContext* ctx){    const char* m = JS_ToCString(ctx, v);    if (!m) {        m = js_malloc(ctx, 5);        own = 1;    }    if (own)        js_free(ctx, DYN_UNCONST(m));    else        JS_FreeCString(ctx, m);}
+A32negsrc/modules/z/z-a.cvoid f(JSContext* ctx){    const char* h = JS_ToCString(ctx, v);    char* d = js_strdup(ctx, h);}void g(JSContext* ctx){    char* h = js_strdup(ctx, "x");    const char* s = JS_ToCString(ctx, v);}

@@ -1,0 +1,1 @@
+MATCH (l:Loop:Inner)-[:LBODY]->(b) WHERE l.path STARTS WITH "src/" MATCH (d:Binary|Assign) WHERE d.fid = b.fid AND d.pre >= b.pre AND d.pre <= b.post AND d.op IN ["/", "/="] MATCH (d)-[:CHILD]->(r {i: 1}) WHERE (r:Ident OR r:Member) AND NOT coalesce(r.name, "") =~ "[A-Z][A-Z0-9_]+" RETURN DISTINCT l.path + ":" + toString(l.line) AS k;

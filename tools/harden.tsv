@@ -1,0 +1,98 @@
+module	tier	paths
+metrics	T3	src/modules/metrics/
+uuid	T3	src/modules/uuid/
+log	T3	src/modules/log/ src/core/logk/
+url	T1	src/modules/url/
+json	T1	src/modules/json/
+proxy	T1	src/modules/proxy/
+otp	T1	src/modules/otp/
+xml	T1	src/modules/xml/ src/core/xmlscan/
+yaml	T3	src/modules/yaml/ src/core/yamlscalar/
+config	T1	src/modules/config/ src/core/cfgscan/
+random	T1	src/modules/random/
+vec	T1	src/modules/vec/ src/core/vec/
+semver	T3	src/modules/semver/ src/core/semverk/
+mathx	T1	src/modules/mathx/
+schema	T3	src/modules/schema/
+svg	T1	src/modules/svg/ src/core/svg/
+asn1	T3	src/modules/asn1/
+async	T1	src/dyna-async.c src/modules/async/
+bench	T1	src/dyna-bench.c src/modules/bench/
+net	T1	src/dyna-net.c src/dyna-net-handler.c src/dyna-net-ratelimit.c src/dyna-reactor.c src/dyna-evloop.c src/modules/net/
+bytes	T1	src/modules/bytes/
+decimal	T1	src/modules/decimal/
+netip	T1	src/modules/netip/ src/core/netipk/
+pop3	T1	src/modules/pop3/
+posix	T1	src/modules/posix/
+sys	T1	src/modules/sys/
+validate	T1	src/modules/validate/ src/core/validk/
+dkim	T1	src/modules/dkim/
+core/arck	T1	src/core/arck/
+core/bson	T1	src/core/bson/
+core/crawlkit	T1	src/core/crawlkit/
+core/cryptok	T1	src/core/cryptok/
+core/exprk	T1	src/core/exprk/
+core/fmtcheck	T1	src/core/fmtcheck/
+core/fsops	T1	src/core/fsops/
+core/ftpk	T1	src/core/ftpk/
+core/geok	T1	src/core/geok/
+core/graphk	T1	src/core/graphk/
+core/htmlkit	T1	src/core/htmlkit/
+core/httpk	T1	src/core/httpk/
+core/imapk	T1	src/core/imapk/
+core/lak	T1	src/core/lak/
+core/statk	T1	src/core/statk/
+core/textdiff	T1	src/core/textdiff/
+core/timek	T1	src/core/timek/
+core/dyn-childreg	T1	src/core/dyn-childreg.c src/core/dyn-childreg.h
+core/dyn-compress	T1	src/core/dyn-compress.c src/core/dyn-compress.h
+core/dyn-dict	T1	src/core/dyn-dict.c src/core/dyn-dict.h
+core/dyn-dns	T1	src/core/dyn-dns.c src/core/dyn-dns.h
+core/dyn-frame	T1	src/core/dyn-frame.c src/core/dyn-frame.h
+core/dyn-inflate-stream	T1	src/core/dyn-inflate-stream.c src/core/dyn-inflate-stream.h
+core/dyn-mathx	T1	src/core/dyn-mathx.c src/core/dyn-mathx.h
+core/dyn-par	T1	src/core/dyn-par.c src/core/dyn-par.h
+core/dyn-path	T1	src/core/dyn-path.c src/core/dyn-path.h
+core/dyn-persist	T1	src/core/dyn-persist.c src/core/dyn-persist.h
+core/dyn-prng	T1	src/core/dyn-prng.c src/core/dyn-prng.h
+core/dyn-resp	T1	src/core/dyn-resp.c src/core/dyn-resp.h
+core/dyn-scram	T1	src/core/dyn-scram.c src/core/dyn-scram.h
+core/dyn-serial	T1	src/core/dyn-serial.c src/core/dyn-serial.h
+core/dyn-snappy	T1	src/core/dyn-snappy.c src/core/dyn-snappy.h
+core/dyn-textdec	T1	src/core/dyn-textdec.c src/core/dyn-textdec.h
+core/dyn-timer	T1	src/core/dyn-timer.c src/core/dyn-timer.h
+core/decnum	T1	src/core/decnum/
+core/dkim	T1	src/core/dkim/
+core/docdb	T1	src/core/docdb/
+core/urlrec	T1	src/core/urlrec/
+graph	T1	src/modules/graph/
+matcher	T1	src/modules/matcher/
+ml	T1	src/modules/ml/
+oauth2	T1	src/modules/oauth2/
+protobuf	T1	src/modules/protobuf/
+redis	T1	src/modules/redis/
+smtp	T1	src/modules/smtp/
+sqlite	T1	src/modules/sqlite/
+stream	T1	src/modules/stream/
+vserialize	T1	src/modules/vserialize/
+compress	T1	src/modules/compress/
+core/dyn-codec	T1	src/core/dyn-codec.c src/core/dyn-codec.h
+core/markdown	T1	src/core/markdown/
+core/rtc	T1	src/core/rtc/
+crypto	T1	src/modules/crypto/
+csv	T1	src/modules/csv/
+docdb	T1	src/modules/docdb/
+dns	T1	src/modules/dns/
+core/dyn-ac	T1	src/core/dyn-ac.c src/core/dyn-ac.h
+cli	T1	src/dyna-cli.c
+net-tcp	T1	src/modules/net-tcp/
+postgres	T1	src/modules/postgres/
+simd	T1	src/modules/simd/
+term	T1	src/modules/term/
+core/mlk	T1	src/core/mlk/
+encoding	T1	src/modules/encoding/
+ai	T1	src/modules/ai/
+core/mailk	T1	src/core/mailk/
+time	T1	src/modules/time/
+nlp	T1	src/modules/nlp/ src/core/textk/
+nn	T1	src/modules/nn/ src/core/tensork/

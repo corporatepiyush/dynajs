@@ -1,0 +1,377 @@
+{
+    "roots": [
+        "src"
+    ],
+    "extensions": [
+        ".c",
+        ".h"
+    ],
+    "out": ".agent-work/dod/scan",
+    "cache": ".agent-work/dod/cache",
+    "compile_hook": "awk '/^[^ \\t][^ ]*\\.o: /{o=$1; sub(/:$/,\"\",o); s=$2; next} /^\\t@/ && /\\$</{l=substr($0,3); gsub(/\\$@/,o,l); gsub(/\\$</,s,l); print l}' .obj/release/rules.mk",
+    "alloc": [
+        "re:JS_New(?:String|Object|Array|Atom|ArrayBuffer|TypedArray|CFunction|Symbol|Error|Promise)\\w*",
+        "re:js_new_string\\w*",
+        "re:js_alloc_string\\w*"
+    ],
+    "free": [
+        "re:JS_Free\\w*"
+    ],
+    "managed_prefixes": [
+        "JS_",
+        "js_new_",
+        "js_alloc_string"
+    ],
+    "api_prefixes": [
+        "JS_"
+    ],
+    "type_sizes": {
+        "JSValue": 16,
+        "JSAtom": 4,
+        "BOOL": 4
+    },
+    "binary": "dynajs",
+    "binary_args": [],
+    "workloads": [
+        {
+            "name": "jetstream-richards",
+            "cat": [
+                "bench/jetstream/richards.js",
+                "bench/jetstream/_run.js"
+            ]
+        },
+        {
+            "name": "jetstream-deltablue",
+            "cat": [
+                "bench/jetstream/deltablue.js",
+                "bench/jetstream/_run.js"
+            ]
+        },
+        {
+            "name": "jetstream-raytrace",
+            "cat": [
+                "bench/jetstream/raytrace.js",
+                "bench/jetstream/_run.js"
+            ]
+        },
+        {
+            "name": "jetstream-crypto",
+            "cat": [
+                "bench/jetstream/crypto.js",
+                "bench/jetstream/_run.js"
+            ]
+        },
+        {
+            "name": "jetstream-navier",
+            "cat": [
+                "bench/jetstream/navier-stokes.js",
+                "bench/jetstream/_run.js"
+            ]
+        },
+        {
+            "name": "jetstream-splay",
+            "cat": [
+                "bench/jetstream/splay.js",
+                "bench/jetstream/_run.js"
+            ]
+        },
+        {
+            "name": "collections",
+            "args": [
+                "bench/bench_collections.js"
+            ]
+        },
+        {
+            "name": "iterator",
+            "args": [
+                "bench/bench_iterator.js"
+            ]
+        },
+        {
+            "name": "xmlparse",
+            "args": [
+                "bench/bench_xmlparse.js"
+            ]
+        },
+        {
+            "name": "yaml",
+            "args": [
+                "bench/bench_yaml.js"
+            ]
+        },
+        {
+            "name": "html",
+            "args": [
+                "bench/bench_html_large.js"
+            ]
+        },
+        {
+            "name": "markdown",
+            "args": [
+                "bench/bench_markdown.js"
+            ]
+        },
+        {
+            "name": "strscan",
+            "args": [
+                "bench/bench_strscan.js"
+            ]
+        },
+        {
+            "name": "sort",
+            "args": [
+                "bench/sort_dense_100k.js"
+            ]
+        },
+        {
+            "name": "matvec",
+            "args": [
+                "bench/matvec.js"
+            ]
+        },
+        {
+            "name": "dataframe",
+            "args": [
+                "tests/dataframe/bench_dataframe_frames.js"
+            ]
+        }
+    ],
+    "boundary": {
+        "get_elem": [
+            "JS_GetPropertyUint32",
+            "JS_GetPropertyInt64",
+            "JS_GetPropertyUint64",
+            "JS_GetPropertyValue"
+        ],
+        "fast_path": [
+            "re:JS_GetFastArray\\w*",
+            "re:js_get_fast_array\\w*",
+            "re:JS_GetTypedArray\\w*",
+            "re:JS_GetArrayBuffer\\w*",
+            "re:js_typed_array_\\w*",
+            "re:\\w*_fast_array\\w*"
+        ],
+        "dup": [
+            "JS_DupValue",
+            "JS_DupValueRT"
+        ],
+        "free": [
+            "JS_FreeValue",
+            "JS_FreeValueRT"
+        ],
+        "new_number": [
+            "JS_NewFloat64",
+            "JS_NewInt32",
+            "JS_NewInt64",
+            "JS_NewUint32",
+            "JS_NewNumber",
+            "JS_NewBigInt64",
+            "JS_NewBigUint64"
+        ],
+        "set_elem": [
+            "JS_SetPropertyUint32",
+            "JS_SetPropertyInt64",
+            "JS_DefinePropertyValueUint32",
+            "JS_DefinePropertyValueInt64",
+            "JS_SetPropertyValue"
+        ]
+    },
+    "baseline": "tools/dod-baseline.tsv",
+    "bytes": {
+        "module": "dyna:structures",
+        "metric": "nativeSize",
+        "engine_args": [
+            "--native-memory-limit",
+            "68719476736"
+        ],
+        "budget": "tools/dod-bytes-budget.tsv",
+        "tolerance": 0.02,
+        "slack_bytes": 1024,
+        "plateau_n": 16384,
+        "classes": [
+            {
+                "name": "LRU",
+                "make": "new S.LRU(N)",
+                "add": "s.put(i, i)",
+                "clear": true
+            },
+            {
+                "name": "Heap",
+                "make": "new S.Heap()",
+                "add": "s.push(i)",
+                "clear": true
+            },
+            {
+                "name": "MinMaxHeap",
+                "make": "new S.MinMaxHeap()",
+                "add": "s.push(i, i)",
+                "clear": true
+            },
+            {
+                "name": "SortedSet",
+                "make": "new S.SortedSet()",
+                "add": "s.add(i)",
+                "clear": false
+            },
+            {
+                "name": "SortedMap",
+                "make": "new S.SortedMap()",
+                "add": "s.set(i, i)",
+                "clear": false
+            },
+            {
+                "name": "RBTree",
+                "make": "new S.RBTree()",
+                "add": "s.set(i, i)",
+                "clear": false
+            },
+            {
+                "name": "WBTree",
+                "make": "new S.WBTree()",
+                "add": "s.set(i, i)",
+                "clear": false
+            },
+            {
+                "name": "SkipList",
+                "make": "new S.SkipList()",
+                "add": "s.set(i, i)",
+                "clear": false
+            },
+            {
+                "name": "BTree",
+                "make": "new S.BTree()",
+                "add": "s.set(i, i)",
+                "clear": false
+            },
+            {
+                "name": "XArray",
+                "make": "new S.XArray()",
+                "add": "s.set(i, i)",
+                "clear": true
+            },
+            {
+                "name": "PatriciaTrie",
+                "make": "new S.PatriciaTrie()",
+                "add": "s.set(k, i)",
+                "clear": false
+            },
+            {
+                "name": "Deque",
+                "make": "new S.Deque()",
+                "add": "s.pushBack(i)",
+                "clear": true
+            },
+            {
+                "name": "List",
+                "make": "new S.List()",
+                "add": "s.pushBack(i)",
+                "clear": true
+            },
+            {
+                "name": "RingBuffer",
+                "make": "new S.RingBuffer(N)",
+                "add": "s.push(i)",
+                "clear": true
+            },
+            {
+                "name": "BitSet",
+                "make": "new S.BitSet(N)",
+                "add": "s.set(i)",
+                "clear": false
+            },
+            {
+                "name": "Trie",
+                "make": "new S.Trie()",
+                "add": "s.insert(k)",
+                "clear": false
+            },
+            {
+                "name": "Multiset",
+                "make": "new S.Multiset()",
+                "add": "s.add(k)",
+                "clear": true
+            },
+            {
+                "name": "Multimap",
+                "make": "new S.Multimap()",
+                "add": "s.put(k, i)",
+                "clear": false
+            },
+            {
+                "name": "BiMap",
+                "make": "new S.BiMap()",
+                "add": "s.set(k, \"v\" + i)",
+                "clear": true
+            },
+            {
+                "name": "Table",
+                "make": "new S.Table()",
+                "add": "s.put(k, \"c\", i)",
+                "clear": false
+            },
+            {
+                "name": "RangeSet",
+                "make": "new S.RangeSet()",
+                "add": "s.add(3 * i, 3 * i + 1)",
+                "clear": true
+            },
+            {
+                "name": "RangeMap",
+                "make": "new S.RangeMap()",
+                "add": "s.put(3 * i, 3 * i + 1, i)",
+                "clear": false
+            },
+            {
+                "name": "IntervalTree",
+                "make": "new S.IntervalTree()",
+                "add": "s.insert(i, i + 1, i)",
+                "clear": false
+            },
+            {
+                "name": "ZSet",
+                "make": "new S.ZSet()",
+                "add": "s.add(k, i)",
+                "clear": true
+            },
+            {
+                "name": "OrderedMap",
+                "make": "new S.OrderedMap()",
+                "add": "s.set(k, i)",
+                "clear": true
+            },
+            {
+                "name": "RoaringBitmap",
+                "make": "new S.RoaringBitmap()",
+                "add": "s.add(3 * i)",
+                "clear": true
+            },
+            {
+                "name": "IndexedHeap",
+                "make": "new S.IndexedHeap()",
+                "add": "s.push(i, i)",
+                "clear": true
+            },
+            {
+                "name": "Interner",
+                "make": "new S.Interner()",
+                "add": "s.intern(k)",
+                "clear": false
+            },
+            {
+                "name": "UnionFind",
+                "make": "new S.UnionFind(N)",
+                "clear": false
+            },
+            {
+                "name": "Fenwick",
+                "make": "new S.Fenwick(N)",
+                "clear": false
+            },
+            {
+                "name": "SegTree",
+                "make": "new S.SegTree(N)",
+                "clear": false
+            }
+        ]
+    }
+}

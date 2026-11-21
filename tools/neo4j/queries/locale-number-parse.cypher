@@ -1,0 +1,1 @@
+MATCH (c:Call) WHERE c.fid IS NOT NULL AND (c.name IN ["strtod", "strtof", "strtold", "atof"] OR (c.name =~ "v?f?s?scanf" AND EXISTS { MATCH (c)-[:ARG]->(s:StrLit) WHERE s.name =~ "(?s).*%[0-9*]*l?L?[fFeEgGaA].*" })) MATCH (f:FuncDef {fid: c.fid}) WITH f, count(*) AS n RETURN [f.name, n] AS k;

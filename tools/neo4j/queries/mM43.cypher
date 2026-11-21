@@ -1,0 +1,1 @@
+MATCH (f:File)-[:DEFINES]->(s:Symbol) WHERE s.Kind = 'function' AND s.IsStatic = 1 AND s.IsInline = 1 AND f.ext = 'h' WITH f, count(s) AS n, sum(s.FanIn) AS fan RETURN [substring(f.path, 4), n, fan] AS k;
