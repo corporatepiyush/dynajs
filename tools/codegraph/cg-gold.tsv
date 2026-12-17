@@ -1,0 +1,470 @@
+A01	"src/a/a.c:19"
+A01	k
+A11	"src/a/a.c:14"
+A11	"src/a/a.c:81"
+A11	k
+A12	"src/a/a.c:17"
+A12	k
+A13	"src/a/a.c:19"
+A13	"src/a/a.c:48"
+A13	k
+alloc-churn	"src/a/a.c:21"
+alloc-churn	k
+alloc-in-loop	"src/a/a.c:21"
+alloc-in-loop	k
+call-in-bound	"src/a/a.c:21"
+call-in-bound	k
+div-in-loop	"src/a/a.c:21"
+div-in-loop	k
+dynCloneDensity	[1, 1], 5
+dynCloneDensity	k, m
+dynDeadExported	["a_chase"]
+dynDeadExported	["a_copy"]
+dynDeadExported	["a_couple"]
+dynDeadExported	["a_discard"]
+dynDeadExported	["a_dup"]
+dynDeadExported	["a_envy"]
+dynDeadExported	["a_errno"]
+dynDeadExported	["a_esc"]
+dynDeadExported	["a_fullsync"]
+dynDeadExported	["a_good_lock"]
+dynDeadExported	["a_goto"]
+dynDeadExported	["a_grow"]
+dynDeadExported	["a_grow_ok"]
+dynDeadExported	["a_leak_lock"]
+dynDeadExported	["a_loc"]
+dynDeadExported	["a_locals"]
+dynDeadExported	["a_loops"]
+dynDeadExported	["a_misc"]
+dynDeadExported	["a_nochase"]
+dynDeadExported	["a_open_bad"]
+dynDeadExported	["a_open_ok"]
+dynDeadExported	["a_open_plain"]
+dynDeadExported	["a_order1"]
+dynDeadExported	["a_order2"]
+dynDeadExported	["a_restrict"]
+dynDeadExported	["a_secret"]
+dynDeadExported	["a_sock"]
+dynDeadExported	["a_sock_ptr"]
+dynDeadExported	["a_sync"]
+dynDeadExported	["a_thread"]
+dynDeadExported	["a_var"]
+dynDeadExported	["b_couple"]
+dynDeadExported	["clash"]
+dynDeadExported	["clone_one"]
+dynDeadExported	["clone_two"]
+dynDeadExported	["deep4"]
+dynDeadExported	["fam_a"]
+dynDeadExported	["fam_b"]
+dynDeadExported	["fam_c"]
+dynDeadExported	["god_fn"]
+dynDeadExported	["m1_call"]
+dynDeadExported	["m2_call"]
+dynDeadExported	["m3_call"]
+dynDeadExported	["m4_call"]
+dynDeadExported	["m5_call"]
+dynDeadExported	["m6_call"]
+dynDeadExported	["m7_call"]
+dynDeadExported	["m8_call"]
+dynDeadExported	["oth_a"]
+dynDeadExported	["t_only"]
+dynDeadExported	["w_user1"]
+dynDeadExported	["w_user2"]
+dynDeadExported	["w_user3"]
+dynDeadExported	k
+dynDivergentClones	["clone_one", "clone_two"]
+dynDivergentClones	k
+dynFeatureEnvy	["a_couple", "b", 4, 0]
+dynFeatureEnvy	["a_envy", "b", 4, 0]
+dynFeatureEnvy	k
+dynGodFunctions	["god_fn", 313, 31]
+dynGodFunctions	k
+dynHiddenCoupling	["a_couple", "b_couple", 4]
+dynHiddenCoupling	["a_envy", "b_couple", 4]
+dynHiddenCoupling	k
+dynInstability	["(root)", 0, 1]
+dynInstability	["a", 2, 1]
+dynInstability	["b", 1, 1]
+dynInstability	["c", 8, 0]
+dynInstability	["d", 0, 0]
+dynInstability	["e", 0, 0]
+dynInstability	["f", 0, 0]
+dynInstability	["m1", 0, 1]
+dynInstability	["m2", 0, 1]
+dynInstability	["m3", 0, 1]
+dynInstability	["m4", 0, 1]
+dynInstability	["m5", 0, 1]
+dynInstability	["m6", 0, 1]
+dynInstability	["m7", 0, 1]
+dynInstability	["m8", 0, 1]
+dynInstability	k
+dynLazyStatic	["g_count"]
+dynLazyStatic	["g_fd1"]
+dynLazyStatic	["g_fd2"]
+dynLazyStatic	["g_ptr"]
+dynLazyStatic	["s_uninit"]
+dynLazyStatic	["tab"]
+dynLazyStatic	k
+dynMiddleMen	["b_1", 3]
+dynMiddleMen	["wrap_one", 4]
+dynMiddleMen	k
+dynModuleCycles	["a <-> b"]
+dynModuleCycles	k
+dynShotgun	["common", 8]
+dynShotgun	k
+dynUntrustedReach	["a_errno"], 200001092
+dynUntrustedReach	["a_fullsync"], 200000510
+dynUntrustedReach	["a_loops"], 200000260
+dynUntrustedReach	["a_open_bad"], 200000072
+dynUntrustedReach	["a_open_ok"], 200000099
+dynUntrustedReach	["a_open_plain"], 200000126
+dynUntrustedReach	["a_sync"], 200000486
+dynUntrustedReach	["a_thread"], 200000808
+dynUntrustedReach	k, id
+format-in-loop	"src/a/a.c:21"
+format-in-loop	k
+fsync-without-fullfsync	["a_sync", 2]
+fsync-without-fullfsync	k
+goto-loop	"src/a/a.c:38"
+goto-loop	k
+locale-number-parse	["a_loc", 2]
+locale-number-parse	k
+lock-in-loop	"src/a/a.c:21"
+lock-in-loop	k
+lock-release-path	["a_leak_lock", "src/a/a.c", 42]
+lock-release-path	["a_order1", "src/a/a.c", 49]
+lock-release-path	["a_order1", "src/a/a.c", 50]
+lock-release-path	["a_order2", "src/a/a.c", 51]
+lock-release-path	["a_order2", "src/a/a.c", 52]
+lock-release-path	k
+mM1	["(root)", 1, 0, 0]
+mM1	["a", 57, 2, 5]
+mM1	["b", 6, 0, 0]
+mM1	["c", 1, 0, 0]
+mM1	["d", 1, 0, 0]
+mM1	["e", 1, 0, 0]
+mM1	["f", 1, 0, 0]
+mM1	["m1", 1, 0, 0]
+mM1	["m2", 1, 0, 0]
+mM1	["m3", 1, 0, 0]
+mM1	["m4", 1, 0, 0]
+mM1	["m5", 1, 0, 0]
+mM1	["m6", 1, 0, 0]
+mM1	["m7", 1, 0, 0]
+mM1	["m8", 1, 0, 0]
+mM1	k
+mM16	["CONFIG_X", 2, 1]
+mM16	k
+mM22	["a_goto", 4]
+mM22	k
+mM25	["common", 8]
+mM25	k
+mM28	["a", 6, 1, 2]
+mM28	k
+mM30	["js_malloc", 1, 0, 1]
+mM30	["malloc", 14, 1, 4]
+mM30	["realloc", 2, 0, 2]
+mM30	k
+mM35	["23/4/1/0", 2]
+mM35	k
+mM36	["a_nochase", 2]
+mM36	["a_restrict", 2]
+mM36	k
+mM38	["a_pub", 2, 1]
+mM38	k
+mM4	["a_allocs", 8, 8]
+mM4	["deep1", 8, 0]
+mM4	["deep2", 8, 0]
+mM4	["deep3", 8, 0]
+mM4	k
+mM40	["a_locals", 4, 3]
+mM40	k
+mM41	["la", 2, 2, 1]
+mM41	["lb", 2, 2, 1]
+mM41	["m1", 1, 2, 1]
+mM41	["mx", 3, 6, 1]
+mM41	k
+mM43	["a/a.h", 2, 3]
+mM43	k
+mM44	["a", 29, 0]
+mM44	k
+mM45	["a/a.c", 3, 0]
+mM45	k
+mM48	["a", 1]
+mM48	k
+mM49	["a/a.c", "fcntl.h", 4]
+mM49	["a/a.c", "pthread.h", 12]
+mM49	["a/a.c", "stdarg.h", 2]
+mM49	["a/a.c", "stdio.h", 5]
+mM49	["a/a.c", "stdlib.h", 22]
+mM49	["a/a.c", "string.h", 8]
+mM49	["a/a.c", "sys/socket.h", 1]
+mM49	["a/a.c", "time.h", 2]
+mM49	["a/a.c", "unistd.h", 6]
+mM49	k
+mM5	["(root)", "a", 2, 2]
+mM5	["a", "b", 8, 8]
+mM5	["b", "a", 1, 1]
+mM5	["m1", "c", 1, 1]
+mM5	["m2", "c", 1, 1]
+mM5	["m3", "c", 1, 1]
+mM5	["m4", "c", 1, 1]
+mM5	["m5", "c", 1, 1]
+mM5	["m6", "c", 1, 1]
+mM5	["m7", "c", 1, 1]
+mM5	["m8", "c", 1, 1]
+mM5	k
+mM6	["a/a.h", 4, 1]
+mM6	["a/b.h", 4, 1]
+mM6	["a/c.h", 4, 1]
+mM6	["a/lonely.h", 1, 1]
+mM6	k
+modulo-in-loop	"src/a/a.c:21"
+modulo-in-loop	k
+pointer-chase	"src/a/a.c:36"
+pointer-chase	k
+qQ11	["a_dead", 1]
+qQ11	["a_inl2", 1]
+qQ11	["clash", 1]
+qQ11	["lonely_fn", 1]
+qQ11	k
+qQ12	["a_thread"]
+qQ12	k
+qQ13	["a_thread", 1]
+qQ13	k
+qQ15	["a_loops", 1]
+qQ15	["a_var", 1]
+qQ15	k
+qQ16	["a_dup", 3]
+qQ16	["a_esc", 1]
+qQ16	["a_grow", 1]
+qQ16	["a_grow_ok", 1]
+qQ16	k
+qQ25	["a_ret", 2]
+qQ25	k
+qQ28	["a/a.c", 2, 1]
+qQ28	["a/a.h", 2, 0]
+qQ28	["a/b.h", 1, 0]
+qQ28	["a/c.h", 1, 0]
+qQ28	["b/b.c", 1, 0]
+qQ28	k
+qQ29	["a_ping", "a_pong"]
+qQ29	k
+qQ30	["g_count"]
+qQ30	["g_fd1"]
+qQ30	["g_fd2"]
+qQ30	["g_ptr"]
+qQ30	["tab"]
+qQ30	k
+qQ31	["a/lonely.h", 1]
+qQ31	k
+qQ32	["a_allocs", 4]
+qQ32	["a_back", 4]
+qQ32	["a_couple", 0]
+qQ32	["a_discard", 0]
+qQ32	["a_envy", 0]
+qQ32	["a_inl", 3]
+qQ32	["a_ping", 1]
+qQ32	["a_pong", 1]
+qQ32	["a_pub", 5]
+qQ32	["a_ret", 1]
+qQ32	["b_1", 3]
+qQ32	["b_2", 3]
+qQ32	["b_3", 3]
+qQ32	["b_4", 3]
+qQ32	["b_couple", 0]
+qQ32	["common", 8]
+qQ32	["deep1", 3]
+qQ32	["deep2", 2]
+qQ32	["deep3", 1]
+qQ32	["deep4", 0]
+qQ32	["m1_call", 0]
+qQ32	["m2_call", 0]
+qQ32	["m3_call", 0]
+qQ32	["m4_call", 0]
+qQ32	["m5_call", 0]
+qQ32	["m6_call", 0]
+qQ32	["m7_call", 0]
+qQ32	["m8_call", 0]
+qQ32	["t_only", 0]
+qQ32	["w_user1", 0]
+qQ32	["w_user2", 0]
+qQ32	["w_user3", 0]
+qQ32	["wrap_one", 4]
+qQ32	k
+qQ34	["a/a.c", 5, 62]
+qQ34	k
+qQ35	["clash", 2, 2]
+qQ35	k
+qQ36	["a_allocs", 1]
+qQ36	["a_back", 1]
+qQ36	["a_ping", 1]
+qQ36	["a_pong", 1]
+qQ36	["a_ret", 1]
+qQ36	["deep1", 1]
+qQ36	["deep2", 1]
+qQ36	["deep3", 1]
+qQ36	k
+qQ37	["a_discard", "system", 1]
+qQ37	k
+qQ38	["a_secret", 60]
+qQ38	k
+qQ39	[2]
+qQ39	[3]
+qQ39	k
+qQ4	["a/a.c", 17, 1]
+qQ4	k
+qQ41	["a_taken", 1]
+qQ41	k
+qQ42	["a_gone", 8]
+qQ42	["d_one", 12]
+qQ42	["d_three", 12]
+qQ42	["d_two", 12]
+qQ42	["decl_b", 2]
+qQ42	k
+qQ46	["memcpy", "buf", "sizeof(other)", "a_copy"]
+qQ46	["strncpy", "d", "n", "a_misc"]
+qQ46	k
+qQ47	["1", "a_allocs"]
+qQ47	["1", "a_loops"]
+qQ47	["2", "a_allocs"]
+qQ47	["3", "a_allocs"]
+qQ47	["4", "a_allocs"]
+qQ47	["5", "a_allocs"]
+qQ47	["6", "a_allocs"]
+qQ47	["7", "a_allocs"]
+qQ47	["8", "a_allocs"]
+qQ47	["9", "a_allocs"]
+qQ47	["len_of(\"a\\b\\"c\")", "a_esc"]
+qQ47	["n", "a_loops"]
+qQ47	["p, n", "a_grow"]
+qQ47	["p, n", "a_grow_ok"]
+qQ47	["strlen(s) + 1", "a_dup"]
+qQ47	["strlen(s)", "a_dup"]
+qQ47	k
+qQ48	["a_discard", 2, 6]
+qQ48	k
+qQ51	["a_var", 1]
+qQ51	k
+qQ52	["a_table", 1, 1]
+qQ52	k
+qQ54	["a_grow", 1]
+qQ54	k
+qQ55	["a_dup", "strlen(s)"]
+qQ55	k
+qQ56	["a_discard", 1, 0]
+qQ56	["a_open_bad", 1, 0]
+qQ56	["a_open_ok", 1, 0]
+qQ56	["a_open_plain", 1, 0]
+qQ56	k
+qQ62	["a_errno", 2, 1]
+qQ62	k
+qQ65	["la", "lb", 1, 1]
+qQ65	k
+qQ67	["a_misc", "d", "sizeof(d)"]
+qQ67	k
+qQ69	["a_dead"]
+qQ69	["a_inl2"]
+qQ69	["clash"]
+qQ69	["lonely_fn"]
+qQ69	k
+qQ7	["g_count", 0]
+qQ7	["g_fd1", 0]
+qQ7	["g_fd2", 0]
+qQ7	["g_ptr", 1]
+qQ7	["s_uninit", 0]
+qQ7	["tab", 1]
+qQ7	k
+qQ70	["a_allocs", 1]
+qQ70	["a_back", 1]
+qQ70	["a_chase", 0]
+qQ70	["a_copy", 0]
+qQ70	["a_couple", 0]
+qQ70	["a_discard", 0]
+qQ70	["a_dup", 0]
+qQ70	["a_envy", 0]
+qQ70	["a_errno", 0]
+qQ70	["a_esc", 0]
+qQ70	["a_fullsync", 0]
+qQ70	["a_good_lock", 0]
+qQ70	["a_goto", 0]
+qQ70	["a_grow", 0]
+qQ70	["a_grow_ok", 0]
+qQ70	["a_leak_lock", 0]
+qQ70	["a_loc", 0]
+qQ70	["a_locals", 0]
+qQ70	["a_loops", 0]
+qQ70	["a_misc", 0]
+qQ70	["a_nochase", 0]
+qQ70	["a_open_bad", 0]
+qQ70	["a_open_ok", 0]
+qQ70	["a_open_plain", 0]
+qQ70	["a_order1", 0]
+qQ70	["a_order2", 0]
+qQ70	["a_ping", 1]
+qQ70	["a_pong", 1]
+qQ70	["a_restrict", 0]
+qQ70	["a_ret", 1]
+qQ70	["a_secret", 0]
+qQ70	["a_sock", 0]
+qQ70	["a_sock_ptr", 0]
+qQ70	["a_sync", 0]
+qQ70	["a_thread", 0]
+qQ70	["a_use_ptr", 0]
+qQ70	["a_var", 0]
+qQ70	["b_1", 3]
+qQ70	["b_2", 3]
+qQ70	["b_3", 3]
+qQ70	["b_4", 3]
+qQ70	["b_couple", 0]
+qQ70	["clash", 0]
+qQ70	["clone_one", 0]
+qQ70	["clone_two", 0]
+qQ70	["deep1", 1]
+qQ70	["deep2", 1]
+qQ70	["deep3", 1]
+qQ70	["deep4", 0]
+qQ70	["fam_a", 0]
+qQ70	["fam_b", 0]
+qQ70	["fam_c", 0]
+qQ70	["god_fn", 0]
+qQ70	["m1_call", 0]
+qQ70	["m2_call", 0]
+qQ70	["m3_call", 0]
+qQ70	["m4_call", 0]
+qQ70	["m5_call", 0]
+qQ70	["m6_call", 0]
+qQ70	["m7_call", 0]
+qQ70	["m8_call", 0]
+qQ70	["oth_a", 0]
+qQ70	["t_only", 0]
+qQ70	["w_user1", 0]
+qQ70	["w_user2", 0]
+qQ70	["w_user3", 0]
+qQ70	["wrap_one", 4]
+qQ70	k
+qQ71	["a/b.h", 1, 2]
+qQ71	k
+qQ72	["a", "b", 1, 1]
+qQ72	k
+qQ73	["fam_a", "a_", 41]
+qQ73	["fam_b", "a_", 41]
+qQ73	["fam_c", "a_", 41]
+qQ73	["oth_a", "a_", 41]
+qQ73	["w_user1", "a_", 41]
+qQ73	["w_user2", "a_", 41]
+qQ73	["w_user3", "a_", 41]
+qQ73	["wrap_one", "a_", 41]
+qQ73	k
+qQ74	["a_inl", 3]
+qQ74	["b_1", 3]
+qQ74	["b_2", 3]
+qQ74	["b_3", 3]
+qQ74	["b_4", 3]
+qQ74	["common", 8]
+qQ74	["wrap_one", 4]
+qQ74	k
+sort-call	"src/a/a.c:19"
+sort-call	k
+syscall-in-loop	"src/a/a.c:21"
+syscall-in-loop	k

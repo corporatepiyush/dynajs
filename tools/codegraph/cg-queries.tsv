@@ -1,0 +1,95 @@
+query	group	needs
+A01	ast	ast
+A11	ast	ast
+A12	ast	ast
+A13	ast	ast
+alloc-churn	ast	ast
+alloc-in-loop	ast	ast
+call-in-bound	ast	ast
+div-in-loop	ast	ast
+dynCloneDensity	sym	Symbol:Kind,Name,ID,Sloc,Cyclomatic,NParams,NReturns,NBranches,FileID,ModuleID
+dynDeadExported	sym	Symbol:Kind,Name,IsStatic,FanIn def hAddr AddrTaken:Name
+dynDivergentClones	sym	Symbol:Kind,Name,ID,Sloc,Cyclomatic,NParams,NReturns,NBranches,FileID,ModuleID
+dynFeatureEnvy	graph	Symbol:Kind,Name,ModuleID callp Module:cgid,name
+dynGodFunctions	sym	Symbol:Kind,Name,Sloc,Cyclomatic
+dynHiddenCoupling	hidden	Symbol:Name,ID,ModuleID calls <calls
+dynInstability	graph	Symbol:ModuleID calls Module:cgid,name
+dynLazyStatic	sym	hGlobal Global:Name,IsConst,IsStatic,HasInit
+dynMiddleMen	sym	Symbol:Kind,Name,Sloc,FanOut,Cyclomatic,FanIn,IsStatic
+dynModuleCycles	graph	Symbol:ModuleID calls Module:cgid,name
+dynShotgun	graph	Symbol:Name,FileID <calls
+dynUntrustedReach	graph	Symbol:Kind,Name,NIO,ID calls
+format-in-loop	ast	ast
+fsync-without-fullfsync	ast	ast
+goto-loop	ast	ast
+locale-number-parse	ast	ast
+lock-in-loop	ast	ast
+lock-release-path	ast	ast
+mM1	sym	Symbol:Kind,Name,ModuleID,NFnptrCalls,NUnresolvedCalls Module:cgid,name
+mM10	sym
+mM11	sym
+mM12	sym
+mM16	sym	hCfg Cfg:IsConfig,Expr
+mM22	ast	ast body Symbol:Name,NGotos
+mM25	graph	Symbol:Kind,Name,ModuleID <calls File:isTest def
+mM28	sym	Symbol:Kind,Name,ModuleID,NGlobalWrite hGlobal Global:ModuleID,IsConst File:isTest def Module:cgid,name
+mM30	sym	Symbol:Name hAlloc Alloc:Fn,SizeExpr
+mM33	sym
+mM35	sym	Symbol:Kind,Name,Sloc,Cyclomatic,NParams,NCalls File:isTest def
+mM36	sym	Symbol:Kind,Name,NRestrict hParam Param:IsRef,Type File:isTest def
+mM38	sym	Symbol:Kind,Name,IsStatic,IsInline,FanIn File:ext def hDecl Decl:Name
+mM4	graph	Symbol:Kind,Name callp hHazard Hazard:Category,Pattern,N
+mM40	sym	Symbol:Kind,Name hLocal Local:HasInit File:isTest def
+mM41	sym	Symbol:FileID hLock Lock:Name
+mM43	sym	Symbol:Kind,Name,IsStatic,IsInline,FanIn File:ext,path def
+mM44	sym	Symbol:Kind,Name,ModuleID,NReturns,RetNull,RetNeg,RetZero File:isTest def Module:cgid,name
+mM45	sym	File:ext,path hDecl Decl:Name
+mM48	sym	Symbol:NEpoll,NUring,NKqueue,ModuleID Module:cgid,name
+mM49	sym	def hApi ApiUse:NS File:path
+mM5	graph	Symbol:ModuleID callp Module:cgid,name
+mM6	graph	<inc File:path
+modulo-in-loop	ast	ast
+pointer-chase	ast	ast
+qQ11	sym	Symbol:Kind,Name,FanIn,IsPublic,IsTest,IsEntrypoint,IsGenerated,Sloc,IsStatic,FileID File:ext,isTest def AddrTaken:Name,FileID
+qQ12	sym	Symbol:Name,NConcurrency hHazard Hazard:Category File:isTest def
+qQ13	sym	Symbol:Name,NIO,NStdio hHazard Hazard:Pattern,N File:isTest def
+qQ15	sym	Symbol:Name hHazard Hazard:Pattern,N File:isTest def
+qQ16	sym	Symbol:Name,NAlloc,NFree File:isTest def
+qQ25	sym	Symbol:Kind,Name,ReturnType Hazard:Category,Pattern,N File:isTest def
+qQ28	sym	hImport Import:Kind,IsRelative File:path
+qQ29	graph	Symbol:Name,ID calls
+qQ30	sym	hGlobal Global:Name,IsStatic,IsConst
+qQ31	graph	Symbol:Kind,Name <inc def <calls File:path
+qQ32	reach	Symbol:Kind,Name calls <calls File:isTest def
+qQ33	sym
+qQ34	sym	Symbol:Kind,Name,NExternalCalls def hGlobal Global:IsStatic,IsConst File:path
+qQ35	sym	Symbol:Kind,Name,Signature,IsGenerated def
+qQ36	graph	Symbol:Kind,Name,IsStatic,IsGenerated,FanIn,FileID <calls
+qQ37	sym	Symbol:Name,IsGenerated hHazard Hazard:Pattern,N
+qQ38	sym	Symbol:Name,IsGenerated hSecret Secret:Value,Line File:isTest def
+qQ39	graph	inc <inc File:ext
+qQ4	sym	hHazard Hazard:Category,Pattern,N def File:path
+qQ41	sym	Symbol:Kind,Name,FanIn,IsTest,IsStatic,FileID AddrTaken:Name,HasSym,FileID
+qQ42	sym	Symbol:Kind,Name,IsStatic,FileID hDecl Decl:Name,FileID,Line
+qQ46	sym	Symbol:Name hMemop Memop:Fn,SizeBuf,DstTail,Src,SizeArg,Dst File:isTest def
+qQ47	sym	Symbol:Name hAlloc Alloc:SizeExpr File:isTest def
+qQ48	sym	Symbol:Kind,Name,NGlobalWrite hGlobal Global:IsConst File:isTest def
+qQ51	sym	Symbol:Kind,Name,IsVariadic,NVariadicFmt File:isTest def
+qQ52	sym	Symbol:Kind,Name,FanIn,IsStatic,FileID AddrTaken:Name,HasSym,FileID,Kind File:isTest def
+qQ54	ast	ast
+qQ55	sym	Symbol:Name hAlloc Alloc:SizeExpr
+qQ56	sym	Symbol:Name hHazard Hazard:Category,Pattern,N
+qQ62	sym	Symbol:Kind,Name,NErrno hHazard Hazard:Category,N
+qQ65	sym	hLock Lock:Name,Line
+qQ66	sym
+qQ67	sym	Symbol:Name hMemop Memop:Fn,SizeArg,Dst
+qQ68	sym
+qQ69	sym	Symbol:Kind,Name,IsStatic,FanIn,FileID File:ext def AddrTaken:Name,FileID
+qQ7	sym	hGlobal Global:Name,IsConst,IsAtomic,IsVolatile,PtrDepth File:isTest def
+qQ70	sym	Symbol:Kind,Name,IsStatic,IsInline,FanIn File:ext def Decl:Name
+qQ71	sym	File:ext,path hCfg Cfg:Directive,Line hImport <inc
+qQ72	graph	Symbol:ModuleID calls Module:cgid,name
+qQ73	sym	Symbol:Kind,Name,FileID
+qQ74	sym	Symbol:Kind,Name,FanIn,IsTest <calls File:isTest def
+sort-call	ast	ast
+syscall-in-loop	ast	ast

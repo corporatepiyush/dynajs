@@ -1,0 +1,13 @@
+src/core/dyn-sb.h	[-Wanalyzer-malloc-leak]	1
+src/core/pty/pty-open.c	[-Wanalyzer-fd-leak]	2
+src/dynajs.h	[-Wanalyzer-malloc-leak]	1
+src/modules/ftp/ftp-conn.c	[-Wanalyzer-use-after-free]	1
+src/modules/http/http-server.c	[-Wanalyzer-use-after-free]	1
+src/modules/net-tcp/net-tcp-connection.c	[-Wanalyzer-use-after-free]	2
+src/modules/scrape/scrape-crawler.c	[-Wanalyzer-use-after-free]	1
+src/modules/scrape/scrape-ssrf-guard.c	[-Wanalyzer-malloc-leak]	1
+src/modules/smtp/smtp-sconn.c	[-Wanalyzer-use-after-free]	1
+src/modules/ssh/ssh-agent.c	[-Wanalyzer-malloc-leak]	1
+src/modules/ssh/ssh-agent.c	[-Wanalyzer-use-after-free]	3
+src/modules/ssh/ssh-forward.c	[-Wanalyzer-use-after-free]	3
+src/modules/sys/sys-internal.h	[-Wanalyzer-use-after-free]	1

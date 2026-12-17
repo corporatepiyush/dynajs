@@ -1,0 +1,5 @@
+# suite<TAB>why it is never run as a suite (a child or worker another suite drives, or a manual diagnostic)
+tests/core/test_atod_diff.js	diagnostic: prints a total, has no assertion and cannot fail
+tests/core/test_prop_hash_order.js	diagnostic: prints key order, has no assertion and cannot fail
+tests/core/oracle_date_json.js	differential emitter: prints Date/JSON results for a diff against node run by hand; it has no expected values of its own.
+tests/json/oracle_json_parse.js	differential emitter: prints JSON.parse verdicts for a diff against node run by hand; it has no expected values of its own.

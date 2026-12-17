@@ -1,0 +1,1428 @@
+D01 p1 int f(void) { return 0o17; }
+D02 p1 #include <string.h>¶void f(char *d, const char *s) { strcat(d, s); }
+D02 p2 #include <stdio.h>¶void f(char *d, int v) { sprintf(d, "%d", v); }
+D02 p3 #include <stdio.h>¶void f(char *d) { gets(d); }
+D02 p4 #include <string.h>¶void f(char *d, const char *s) { stpcpy(d, s); }
+D02 p5 #include <stdio.h>¶#include <stdarg.h>¶void f(char *d, const char *fm, va_list ap) { vsprintf(d, fm, ap); }
+D03 p1 #include <stdlib.h>¶struct S { int *v; };¶void f(struct S *s, unsigned n) { s->v = realloc(s->v, n); }
+D03 p2 #include <stdlib.h>¶void f(char **p, unsigned n) { *p = realloc(*p, n); }
+D03 p3 #include <stdlib.h>¶void f(char *a[], int i, unsigned n) { a[i] = (char *)realloc(a[i], n); }
+D05 p1 #include <stdio.h>¶void f(char *b, unsigned n) { unsigned o = 0; o = o + snprintf(b + o, n - o, "x"); }
+D05 p2 #include <stdio.h>¶void f(char *b, unsigned n, char *p) { p += snprintf(p, n, "x"); }
+D06 p1 int g(int); int f(int a) { int y; while (y = g(a)) a--; return a; }
+D08 p1 unsigned strlen(const char *);¶struct S { const char *n; };¶int f(struct S *s) { return (int)(strlen(s->n) + strlen(s->n)); }
+D09 p1 #include <string.h>¶void f(void) { char k[32]; memset(k, 0, sizeof k); }
+D09 p2 #include <string.h>¶#include <stdlib.h>¶void f(char *k) { memset(k, 0, 32); free(k); }
+D10 p1 #include <string.h>¶void f(int *v) { memcpy(v, v + 4, sizeof(v)); }
+D10 p2 unsigned f(char a[16]) { return sizeof(a); }
+D11 p1 int pthread_mutex_lock(void *);¶int pthread_mutex_unlock(void *);¶int f(void *m, int k) { pthread_mutex_lock(m); if (k) return -1; pthread_mutex_unlock(m); return 0; }
+D11 p2 int pthread_rwlock_rdlock(void *);¶void f(void *m) { pthread_rwlock_rdlock(m); }
+D21 p1 #include <stdlib.h>¶void *f(unsigned a, unsigned b) { return calloc(1, a * b); }
+D21 p2 #include <stdlib.h>¶void *f(void *p, unsigned a, unsigned b) { return realloc(p, a * b); }
+D21 p3 #include <stdlib.h>¶void *f(unsigned a) { unsigned sz = a * 16; return malloc(sz); }
+D21 p4 #include <stdlib.h>¶void *f(unsigned a) { return malloc(a << 4); }
+D23 p1 #include <stdlib.h>¶struct S { char *p; };¶char f(struct S *s) { char *q = realloc(s->p, 8); (void)q; return s->p[0]; }
+D24 p1 #include <stdlib.h>¶struct S { char *p; };¶void f(struct S *s) { free(s->p); free(s->p); }
+D24 p2 int close(int);¶void f(int fd) { close(fd); close(fd); }
+D24 p3 #include <stdio.h>¶void f(FILE *x) { fclose(x); fclose(x); }
+D25 p1 #include <stdlib.h>¶void f(void) { static char buf[8]; free(buf); }
+D25 p2 #include <stdlib.h>¶struct S { int a; }; void f(void) { struct S s; free(&s); }
+D25 p3 #include <stdlib.h>¶void f(void) { free("lit"); }
+D26 p1 char *f(void) { char buf[8]; buf[0] = 0; return buf; }
+D26 p2 int *f(void) { int a[4]; return &a[1]; }
+D26 p3 struct S { int a; }; int *f(void) { struct S s; s.a = 1; return &s.a; }
+D27 p1 struct S { char *p; };¶void f(struct S *s) { char buf[8]; buf[0] = 0; s->p = buf; }
+D27 p2 const int *g;¶void f(void) { int x = 1; g = &x; }
+D28 p1 #include <stdlib.h>¶struct S { int a; };¶void f(void) { struct S *s = malloc(sizeof *s); s->a = 1; }
+D28 p2 #include <string.h>¶#include <stdlib.h>¶void f(const char *x) { char *p = strdup(x); p[0] = 0; }
+D28 p3 #include <stdio.h>¶void f(void) { FILE *x = fopen("a", "r"); fgetc(x); }
+D28 p4 #include <stdlib.h>¶#include <string.h>¶void f(const void *x) { char *p = calloc(1, 8); memcpy(p, x, 8); }
+D30 p1 int f(int *a, int n) { int s = 0; for (int i = n; i >= 0; i--) s += a[i]; return s; }
+D30 p2 int f(int n) { int a[8], s = 0; for (int i = 0; i <= 8; i++) s += a[i]; return s + n; }
+D30 p3 int f(int *a, int n) { int i = 0, s = 0; while (i <= n) s += a[i++]; return s; }
+D31 p1 #include <string.h>¶void f(char *b) { strcpy(b, b + 2); }
+D31 p2 #include <string.h>¶void f(char *b, int i) { memcpy(&b[i], &b[i + 1], 8); }
+D32 p1 #include <string.h>¶int f(const char *s) { int i = 0, n = 0; while (i < (int)strlen(s)) { n++; i++; } return n; }
+D33 p1 int write(int, const void *, unsigned);¶void f(int fd, const char *b) { write(fd, b, 10); }
+D33 p2 int send(int, const void *, unsigned, int);¶void f(int fd, const char *b) { send(fd, b, 10, 0); }
+D33 p3 #include <stdio.h>¶void f(FILE *x, const char *b) { fwrite(b, 1, 10, x); }
+D35 p1 struct sockaddr_in6 { short sin6_port; };¶void f(struct sockaddr_in6 *a) { a->sin6_port = 8080; }
+D35 p2 struct sockaddr_in { short sin_port; };¶void f(struct sockaddr_in a, int port) { a.sin_port = port; }
+D37 p1 #include <stdlib.h>¶#include <signal.h>¶#include <stdio.h>¶static void on_int(int s) { (void)s; printf("x"); exit(1); }¶void f(void) { signal(SIGINT, on_int); }
+D40 p1 #include <string.h>¶void f(char *d, const char *s, unsigned n) { strncpy(d, s, n); }
+D41 p1 int fscanf(void *, const char *, ...);¶void f(void *x, char *w) { fscanf(x, "%s", w); }
+D41 p2 int scanf(const char *, ...);¶void f(char *w) { scanf("%[^\n]", w); }
+D43 p1 char *strtok(char *, const char *);¶void f(void) { while (strtok(0, ",")) {} }
+D45 p1 double pow(double, double);¶int f(double x) { return (int)pow(x, 2); }
+D45 p2 double floor(double);¶long f(double x) { long v = floor(x); return v; }
+D04 p1 void f(void *c, long long *o, int v) { JS_ToInt64(c, o, v); }
+D04 p2 void f(void *c, int v) { int x; (void)JS_ToInt32(c, &x, v); g(x); }
+D04 p3 void f(void *c, int v, int k) { int x = 0; if (k) JS_ToInt32(c, &x, v); g(x); }
+D04 p4 void f(void *c, int v, int k) { double x = 0; if (k) g(1); else JS_ToFloat64(c, &x, v); h(x); }
+D04 p5 void f(void *c, int v, int k) { unsigned long x; switch (k) { case 1: JS_ToIndex(c, &x, v); break; } g(x); }
+D04 p6 void f(void *c, int v) { int x; JS_ToInt32(c, &x, pick(v)); g(x); }
+D04 p7 void f(void *c, int v) { long x; JS_ToBigInt64(c, &x, (JSValueConst)v); g(x); }
+D04 n1 int f(void *c, int v) { int x; if (JS_ToInt32(c, &x, v)) return -1; return x; }
+D04 n2 int f(void *c, int v) { int x, r; r = JS_ToInt32(c, &x, v); return r; }
+D04 n3 int f(void *c, int *x, int v) { return JS_ToInt32(c, x, v); }
+D04 n4 void f(void *c, int v) { JSValue s = JS_ToString(c, v); JS_FreeValue(c, s); }
+D12 p1 void f(void *c, int t, int v) { S *s; s = dyn_res_get(c, t); JS_ToCString(c, v); s->n++; }
+D12 p2 void f(void *c, int t, int v) { S *s = dyn_res_get(c, t); int x; if (JS_ToInt32(c, &x, v)) return; s->n = x; }
+D12 p3 void f(void *c, int t, int v) { S *s = dyn_plain_get(c, t); double d; if (JS_ToFloat64(c, &d, v)) return; s->d = d; }
+D12 p4 void f(void *c, int t, int v) { S *s = dyn_res_get(c, t); JSValue r = JS_Invoke(c, v, 1, 0, 0); s->n++; }
+D12 p5 void f(void *c, int t, int v) { S *s = dyn_res_get(c, t); JSAtom a = JS_ValueToAtom(c, v); s->n = a; }
+D12 p6 void f(void *c, int t, int v) { S *s = dyn_res_get(c, t); JS_SetPropertyStr(c, v, "a", 1); s->n++; }
+D12 p7 void f(void *c, int t, int v) { S *s = dyn_res_get(c, t); size_t n; const char *p = JS_ToCStringLen(c, &n, v); s->n = n; }
+D12 n10 void f(void *c, int t, JSValue *argv) { S *s = dyn_plain_get(c, t); double d; if (!JS_IsNumber(argv[0])) return; if (JS_ToFloat64(c, &d, argv[0])) return; s->d = d; }
+D12 n11 void f(void *c, int t, JSValue *argv) { S *s = dyn_plain_get(c, t); size_t n; if (!JS_IsString(argv[0])) return; const char *p = JS_ToCStringLen(c, &n, argv[0]); s->n = n; }
+D12 p10 void f(void *c, int t, JSValue *argv) { S *s = dyn_plain_get(c, t); double d; if (!JS_IsNumber(argv[0])) return; if (JS_ToFloat64(c, &d, argv[1])) return; s->d = d; }
+D12 p11 void f(void *c, int t, JSValue *argv) { S *s = dyn_plain_get(c, t); double d; if (!JS_IsString(argv[0])) return; if (JS_ToFloat64(c, &d, argv[0])) return; s->d = d; }
+D12 p12 void f(void *c, int t, JSValue *argv) { S *s = dyn_plain_get(c, t); double d; if (!JS_IsNumber(argv[0])) return; JS_ToFloat64(c, &d, argv[0]); JS_ToCString(c, argv[1]); s->d = d; }
+D12 n1 void f(void *c, int t, int v) { int x; if (JS_ToInt32(c, &x, v)) return; S *s = dyn_res_get(c, t); s->n = x; }
+D13 p1:dyna-aio.c void f(const char *p) { unlink(p); }
+D13 p2:dyna-evloop.c void f(const char *p) { int fd = open(p, 0); g(fd); }
+D13 p3:dyna-aio.c void f(const char *p) { struct stat st; stat(p, &st); }
+D13 p4:dyna-reactor.c void f(const char *p) { FILE *x = fopen(p, "r"); g(x); }
+D13 p5:dyna-aio.c void f(int fd) { fsync(fd); }
+D13 p6:dyna-evloop.c void f(const char *h) { struct addrinfo *r; getaddrinfo(h, 0, 0, &r); }
+D13 p7:dyna-evloop.c void f(void) { sleep(1); }
+D13 n1:dyna-aio.c void f(S *s) { s->ops->remove(s); queue_remove(s); }
+D14 p1 void f(int n) { for (int i = 0; i < n; i++) { g(i); i++; } }
+D14 p2 void f(int n) { for (int i = 0; i < n; i++) { i += 2; } }
+D14 p3 void f(int n) { for (int i = 0; i < n; i++) { if (g(i)) ++i; } }
+D14 p4 void f(int n) { for (int i = 0; i < n; i++) i += g(i); }
+D14 p5 void f(int n) { for (unsigned long i = 0; i < n; i++) { i = g(i); } }
+D14 p6 void f(int n) { int i; for (i = 0; i < n; i++) { i -= 1; } }
+D14 n1 void f(int n) { for (int i = 0; i < n; i++) { if (i == 0) g(i); } }
+D14 n2 void f(S *s, int n) { for (int i = 0; i < n; i++) { s->i++; s->v.i = 0; } }
+D15 p1 void f(void *c, int o) { a(JS_GetPropertyStr(c, o, "a")); a(JS_GetPropertyStr(c, o, "b")); a(JS_GetPropertyStr(c, o, "c")); a(JS_GetPropertyStr(c, o, "d")); }
+D15 p2 void f(void *c, int o) { a(JS_GetProperty(c, o, 1)); a(JS_GetProperty(c, o, 2)); a(JS_GetProperty(c, o, 3)); a(JS_GetProperty(c, o, 4)); }
+D16 p1 int f(long len, long n) { return (int)n < len; }
+D16 p2 int f(long len, long n) { return len > (uint32_t)n; }
+D16 p3 int f(S *s, long max) { return (int)s->len >= max; }
+D16 p4 int f(long len, long n) { return (unsigned int)n <= len; }
+D16 n1 int f(int a, int b) { return (int)a << 3; }
+D17 p1 int a; // see /* this
+D17 p2 int a; // ends */ here
+D17 n1 int a; /* fine // here */
+D20 p1:dyna-x.c void f(void *c) { JS_ThrowTypeError(c, "this value is not valid"); }
+D20 p2:modules/x/x-a.c void f(void *c) { JS_ThrowRangeError(c, "this value is not valid"); }
+D20 p3:core/dyn-x.c void f(void *c) { JS_ThrowInternalError(c, "this value is not valid"); }
+D20 n1:modules/x/x-a.c void f(void *c) { JS_ThrowRangeError(c, "x.open: value is not valid"); }
+D22 p1 void f(int *d, int *s) { memcpy(d, s, sizeof(long)); }
+D22 p2 void f(A *d, B *s, C *o) { memcpy(d, s, sizeof(*o)); }
+D22 p3 void f(A *d, A *s, C o) { memcpy(d, s, sizeof o); }
+D22 p4 void f(A *d, C *o) { memset(d, 0, sizeof(*o)); }
+D22 p5 int f(A *a, A *b, C *o) { return memcmp(a, b, sizeof(*o)); }
+D22 p6 void f(A *d, A *s, C *o) { memmove(d, s, 4 * sizeof(C)); }
+D22 n1 void f(A *d, A *s) { memcpy(d, s, sizeof(*d)); memset(d, 0, sizeof *d); }
+D29 p1 void f(void) { FILE *x = fopen("a", "r"); g(1); }
+D29 p2 void f(void) { int fd = open("a", 0); g(1); }
+D29 p3 void f(const char *q) { char *p = strdup(q); g(1); }
+D29 p4 void f(void) { DIR *d = opendir("a"); g(1); }
+D29 p5 void f(void) { int s = socket(1, 1, 0); g(1); }
+D29 p6 void f(void) { char *p = (char *)malloc(8); p[0] = 0; }
+D29 p7 void f(void) { void *m = mmap(0, 8, 1, 1, -1, 0); g(1); }
+D29 n1 void f(void) { FILE *x = fopen("a", "r"); fclose(x); }
+D29 n2 char *f(void) { char *p = malloc(8); return p; }
+D29 n3 void f(S *s) { char *p = malloc(8); s->p = p; }
+D38 p1 int f(const char *p) { __m128i v = *(__m128i *)p; return g(v); }
+D38 p2 int f(const char *p) { return g(_mm_load_si128((__m128i *)p)); }
+D38 p3 int f(const char *p) { __m128i v = *(const __m128i *)p; return g(v); }
+D38 p4 int f(const char *p) { uint8x16_t v = *(uint8x16_t *)p; return g(v); }
+D38 p5 int f(const char *p) { __m256i v = *(__m256i *)(p + 32); return g(v); }
+D38 p6 int f(const float *p) { return g(*(const float32x4_t *)p); }
+D38 n1 int f(const char *p) { return g(_mm_loadu_si128((const __m128i *)p)); }
+D39 p1 void f(v4sf v) { float small[2]; _mm_storeu_ps(small, v); g(small); }
+D39 p2 void f(__m128i v) { char buf[8]; _mm_store_si128((__m128i *)buf, v); g(buf); }
+D39 p3 void f(uint8x16_t v) { uint8_t buf[8]; vst1q_u8(buf, v); g(buf); }
+D39 p4 void f(v4sf v) { float small[2]; _mm_storeu_ps(&small[0], v); g(small); }
+D39 p5 void f(__m256i v) { uint8_t buf[16]; _mm256_storeu_si256((__m256i *)buf, v); g(buf); }
+D39 n1 void f(__m128i v) { uint8_t buf[16]; _mm_storeu_si128((__m128i *)buf, v); g(buf); }
+D42 p1:dyna-x.c int f(const char *s) { return atoi(s); }
+D42 p2:modules/x/x-a.c int f(const char *s) { return atoi(s); }
+D42 p3:core/dyn-x.c long f(const char *s) { return atol(s); }
+D47 p1 int f(char **out, int k) { *out = malloc(8); if (!*out) return -1; if (k) return -1; return 0; }
+D47 p2 int f(char **out, const char *q, int k) { *out = strdup(q); if (!*out) return -1; if (k) return -1; return 0; }
+D47 p3 int f(void **out, int k) { *out = calloc(1, 8); if (!*out) return -1; if (k) goto fail; return 0; fail: return -1; }
+D47 p4 int f(char **out, int k) { char *p = malloc(8); if (!p) return -1; *out = p; if (k) return -1; return 0; }
+D47 n1 int f(char **out, int k) { *out = malloc(8); if (!*out) return -1; if (k) { free(*out); return -1; } return 0; }
+D48 p1 void f(void *c, int v) { const char *s = JS_ToCString(c, v); puts(s); }
+D48 p2 void f(void *c, int a) { const char *s = JS_AtomToCString(c, a); puts(s); }
+D48 p3 void f(void *c, int v) { const char *s; s = JS_ToCString(c, v); if (s) puts(s); }
+D04 p8 void f(void *c, int o) { int x; JSValue v = JS_GetPropertyStr(c, o, "a"); JS_ToInt32(c, &x, v); JS_FreeValue(c, v); g(x); }
+D50 p1 void f(void *c) { h(c); JS_FreeValue(c, JS_GetException(c)); }
+D50 p2 void f(void *c) { JSValue e; h(c); e = JS_GetException(c); g(e); }
+D51 p1 void f(void *c, int p) { JS_PromiseSettle(c, p, p, 0); }
+D51 p2 void f(void *c, int p, int k) { for (; k; k--) (void)JS_PromiseSettle(c, p, p, 0); }
+D02 n1 void f(char *d, const char *s, unsigned n) { snprintf(d, n, "%s", s); fgets(d, n, stdin); }
+D03 n1 void f(char **p, unsigned n) { char *q = realloc(*p, n); if (q) *p = q; }
+D05 n1 void f(char *b, unsigned n) { int o = 0; o = snprintf(b, n, "x"); g(o); }
+D06 n1 int g(int); int f(int a) { int y; while ((y = g(a))) a--; return a; }
+D06 n2 int f(int a) { for (int y = 0; y < a; y = g(y)) a--; return a; }
+D08 n1 int f(const char *a, const char *b) { return strlen(a) + strlen(b); }
+D10 n1 unsigned f(void) { char a[16]; return sizeof(a); }
+D11 n1 int f(void *m, int k) { pthread_mutex_lock(m); if (k) { pthread_mutex_unlock(m); return -1; } pthread_mutex_unlock(m); return 0; }
+D21 n1 void *f(unsigned a, unsigned b) { if (b && a > SIZE_MAX / b) return 0; return malloc(a * b); }
+D21 n2 void *f(unsigned a) { return malloc(a * sizeof(int)); }
+D21 n3 void *f(void) { unsigned sz = 4 * 16; return malloc(sz); }
+D21 n4 void *f(void) { return malloc(1 << 12); }
+D24 n1 void f(S *s) { free(s->p); s->p = 0; free(s->q); free(s->p); }
+D26 n1 char *f(void) { static char buf[8]; return buf; }
+D26 n2 char *f(void) { char *buf = malloc(8); return buf; }
+D26 n3 char f(void) { char buf[8]; buf[0] = 0; return buf[0]; }
+D26 n4 int *f(S *s) { return &s->a; }
+D27 n1 void f(void) { S s; char buf[8]; s.p = buf; g(s); }
+D28 n1 void f(const char *x) { char *p = strdup(x); if (!p) return; p[0] = 0; }
+D28 n2 void f(void) { FILE *x = fopen("a", "r"); if (x == NULL) return; fgetc(x); }
+D30 n1 int f(int *a, int n) { int s = 0; for (int i = n - 1; i >= 0; i--) s += a[i]; return s; }
+D30 n2 int f(int n) { int a[9], s = 0; for (int i = 0; i <= 8; i++) s += a[i]; return s + n; }
+D32 n1 int f(const char *s) { int n = strlen(s), i = 0; while (i < n) i++; return i; }
+D35 n1 void f(S *a, int port) { a->sin_port = htons(port); a->sin6_port = 0; }
+D37 n1 void f(void) { signal(SIGPIPE, SIG_IGN); printf("x"); }
+D41 n1 void f(void *x, char *w) { fscanf(x, "%63s", w); }
+D45 n1 long f(double x) { double v = floor(x); return v > 1; }
+D13 n2:dyna-aio.c void f(const char *h) { struct addrinfo hints, *r; hints.ai_flags = AI_NUMERICHOST; getaddrinfo(h, 0, &hints, &r); }
+D28 n3 void f(char **out, unsigned n) { *out = malloc(n); if (*out) memcpy(*out, "a", 1); }
+D28 n4 void f(S **g, unsigned n) { *g = calloc(1, n); if (!(*g)->n) h(); }
+D21 p12 void *f(void *p, unsigned long nc, unsigned long need) { while (nc < need) nc = nc * 2; return realloc(p, nc); }
+D21 n6 void *f(int n) { return malloc((size_t)2 * n * sizeof(double)); }
+D21 p5 void *f(unsigned per, int nf, int nb) { return malloc(per * (size_t)nf * (nb - 1) * sizeof(double)); }
+D28 n5 void f(unsigned n) { char *p = malloc(n); int k = p ? snprintf(p, n, "x") : 0; g(k); }
+D28 n6 void f(S **q, unsigned n) { int i; int *all = (int *)malloc(n); for (i = 0; all && i < 4; i++) all[i] = 0; }
+D28 n7 void f(int n) { double *a = malloc(8), *b = malloc(8); int rc = a && b ? run(a, b) : -1; double d = rc == 0 ? a[0] : 0; g(d); }
+D28 p5 void f(unsigned n) { char *p = malloc(n); int k = p ? snprintf(p, n, "x") : 0; g(k); p[0] = 0; }
+D28 p6 void f(unsigned n) { char *p = malloc(n); if (p && n) p[0] = 1; p[1] = 0; }
+D28 p7 void f(unsigned n) { int *all = malloc(n); int i; for (i = 0; all && i < 4; i++) all[i] = 0; all[0] = 1; }
+D28 n8 void f(unsigned n) { char *p = malloc(n); if (p) { p[0] = 1; p[1] = 0; } }
+D11 p3 void f(void *m, int k) { pthread_mutex_lock(m); while (k--) { if (k == 3) goto out; } pthread_mutex_unlock(m); out: return; }
+D14 p7 void f(int n) { for (int i = 0; i < n; i++) { i += 16; } }
+D21 p6 void *f(unsigned long bi) { return malloc(bi / 3 * 4 + 5); }
+D21 p13 void *f(unsigned long a) { return malloc(a / 64 * 128); }
+D21 p14 void *f(unsigned long a) { return malloc(a / 63 * 64); }
+D21 n21 void *f(unsigned long a) { return malloc(a / 64 * 64); }
+D21 n22 void *f(unsigned long a) { return malloc((a + 127) / 64 * 64); }
+D49 p1 void f(void *c, int o) { JSValue v = JS_GetPropertyStr(c, o, "a"); if (JS_ToBool(c, v)) g(1); JS_FreeValue(c, v); }
+D49 p2 void f(void *c, int o) { JSValue v = JS_GetPropertyUint32(c, o, 0); int n = JS_IsUndefined(v); g(n); JS_FreeValue(c, v); }
+D49 p3 void f(void *c, int o) { JSValue v; v = JS_GetPropertyStr(c, o, "a"); if (JS_IsString(v)) g(1); JS_FreeValue(c, v); }
+D49 n1 void f(void *c, int o) { JSValue v = JS_GetPropertyStr(c, o, "a"); if (JS_IsException(v)) return; if (JS_ToBool(c, v)) g(1); JS_FreeValue(c, v); }
+D23 p2 void f(char *p, unsigned n) { char *q = realloc(p, n); if (!q) return; p[0] = 0; q[0] = 0; }
+D23 n1 void f(char *p, unsigned n) { char *q = realloc(p, n); if (!q) { p[0] = 0; return; } p = q; p[0] = 0; }
+D50 n1 void f(void *c) { h(c); if (JS_HasUncatchableException(c)) return; JS_FreeValue(c, JS_GetException(c)); }
+D05 w1 void f(char *b, unsigned n) { unsigned o = 0; o += snprintf(b + o, n - o, "x"); }
+D05 t1 void f(char *b, unsigned n) { unsigned o = 0; o += (unsigned)snprintf(b + o, n - o, "x"); }
+D05 w2 void f(char *b, unsigned n) { unsigned o = 0; o += (unsigned)snprintf(b + o, n - o, "x"); }
+D21 t2 void *f(void *p, unsigned a, unsigned b) { return realloc(p, a * b); }
+D21 w3 void *f(void *p, unsigned a, unsigned b) { return realloc(p, a * b); }
+D28 t3 void f(const char *x) { char *p = strdup(x); p[0] = 0; }
+D28 w4 void f(const char *x) { char *p = strdup(x); p[0] = 0; }
+D32 t4 int f(const char *s) { int i = 0; while (i < (int)strlen(s)) i++; return i; }
+D32 w5 int f(const char *s) { int i = 0; while (i < (int)strlen(s)) i++; return i; }
+D08 n2 void f(char **a, int n) { int i; for (i = 0; i < n; i++) g(strlen(a[i])); for (i = 0; i < n; i++) h(strlen(a[i])); }
+D22 n2 void f(A *d, A *s, int k) { memmove(&d->kids[1], &d->kids[0], k * sizeof *d->kids); memcpy(s->v, d->v, sizeof s->v); }
+D30 n3 int f(int *a, int lo, int gt) { int i = lo, s = 0; while (i <= gt) s += a[i++]; return s; }
+D30 n4 int f(S *r) { int s = 0; for (int d = r->depth; d >= 0; d--) s += r->a[d]; return s; }
+D30 n5 int f(int *a, int lo, int n) { int i = lo, s = 0; while (i <= n) s += a[i++]; return s; }
+D21 n7 void *f(unsigned n) { if (n > FMAX) return 0; return malloc((size_t)n * n * sizeof(double)); }
+D21 p7 void *f(unsigned n, unsigned m) { if (n > FMAX) return 0; return malloc((size_t)n * m * sizeof(double)); }
+D21 n8 void *f(size_t cap, size_t esz) { if (cap > (size_t)-1 / esz) return 0; return malloc(cap * esz); }
+D21 p8 void *f(size_t cap, size_t esz, size_t k) { if (k > (size_t)-1 / esz) return 0; return malloc(cap * esz); }
+D21 n9 void *f(void *c, size_t n) { return n < SIZE_MAX / 2 ? js_malloc(c, n * 2 + 1) : NULL; }
+D21 p9 void *f(void *c, size_t n, size_t m) { return m < SIZE_MAX / 2 ? js_malloc(c, n * 2 + 1) : NULL; }
+D21 n10 void *f(S *r) { unsigned newn = r->n << 1; if (newn > 64 || newn <= r->n) return 0; return calloc(newn, 8); }
+D21 p10 void *f(S *r) { unsigned newn = r->n << 1; if (newn > 64) g(newn); return calloc(newn, 8); }
+D21 p11 void *f(unsigned a) { unsigned sz = a; sz = sz * 4096; return malloc(sz); }
+D21 n11 void *f(S *s) { if (s->cap > UINT_MAX / 2) { drop(s); oom(s); return 0; } return malloc(s->cap * 2 * 8); }
+D21 p13 void *f(S *s, int v) { if (s->cap > UINT_MAX / 2) { drop(s); if (v) return 0; } return malloc(s->cap * 2 * 8); }
+D21 n12 void *f(size_t cap, size_t esz) { if (cap > (size_t)-1 / esz) { drop(); return 0; } return malloc(cap * esz); }
+D21 p14 void *f(size_t cap, size_t esz, int v) { if (cap > (size_t)-1 / esz) { drop(); if (v) return 0; } return malloc(cap * esz); }
+D21 n13 void *f(S *r) { unsigned newn = r->n << 1; if (newn <= r->n) { drop(r); return 0; } return calloc(newn, 8); }
+D21 p15 void *f(S *r, int v) { unsigned newn = r->n << 1; if (newn <= r->n) { drop(r); if (v) return 0; } return calloc(newn, 8); }
+D28 p8 void clean(void) { }¶void victim(unsigned n) { char *p = malloc(n); p[0] = 0; }
+D28 p9 int kr(a, b)¶    int a;¶    int b;¶{ char *p = malloc(a); p[0] = b; return 0; }
+D28 p10 int kr(a)¶    int a;¶{ return a; }¶void victim(unsigned n) { char *p = malloc(n); p[0] = 0; }
+D28 p11 void g(int x)¶{¶#if A¶    if (x) {¶#else¶    if (!x) {¶#endif¶        x++;¶    }¶}¶void victim(unsigned n) { char *p = malloc(n); p[0] = 0; }
+D28 p12 void g(int x)¶{¶#if A¶    if (x) {¶        x++; }¶#else¶    }¶#endif¶}¶void victim(unsigned n) { char *p = malloc(n); p[0] = 0; }
+D28 p13 #define OPEN { int zz = 0;¶#define CLOSE }¶void victim(unsigned n) { char *p = malloc(n); p[0] = 0; }
+D28 p14 #define LOOP(i) for (i = 0; i < 4; i++) {¶#define END }}¶void victim(unsigned n) { char *p = malloc(n); p[0] = 0; }
+D28 p15 ␍¶void victim(unsigned n)␍¶{␍¶    char *p = malloc(n);␍¶    p[0] = 0;␍¶}␍
+D28 p16 void victim(unsigned n) __attribute__((unused)) { char *p = malloc(n); p[0] = 0; }
+D28 p17 static void __attribute__((unused))¶victim(unsigned n,¶       unsigned m)¶{ char *p = malloc(n + m); p[0] = 0; }
+D28 p18 void victim(unsigned n) { char *p = malloc(n); p[0] = 0; }¶/* unterminated
+D28 p19 void victim(unsigned n) { char *p = malloc(n); p[0] = 0; }¶char *s = "unterminated;
+D28 p20 const char *s = "caf\xc3\xa9 { é €";¶int é;¶void victim(unsigned n) { char *p = malloc(n); p[0] = 0; }
+D28 p21 extern "C" {¶void victim(unsigned n) { char *p = malloc(n); p[0] = 0; }¶}
+D28 p22 #ifdef __cplusplus¶extern "C" {¶#endif¶void victim(unsigned n) { char *p = malloc(n); p[0] = 0; }¶#ifdef __cplusplus¶}¶#endif
+D28 p23 void (*signal_like(int n, void (*h)(int)))(int) { char *p = malloc(n); p[0] = 0; return h; }
+D28 p24 static const char q = '{';¶static const char r = '\\'';¶void victim(unsigned n) { char *p = malloc(n); p[0] = 0; }
+D28 p25 // comment { ¶/* { */¶void victim(unsigned n) { char *p = malloc(n); p[0] = 0; }
+D28 p26 void victim(unsigned n) /* trailing */¶{ char *p = malloc(n); p[0] = 0; }
+D28 p27 void victim(unsigned n) // trailing¶{ char *p = malloc(n); p[0] = 0; }
+D28 p28 struct S { int a; } s = { 0 };¶void victim(unsigned n) { char *p = malloc(n); p[0] = 0; }
+D28 p29 #define X(a) do { (a)++; } while (0)¶#define Y \\¶    { \\¶void victim(unsigned n) { char *p = malloc(n); p[0] = 0; }
+D28 p30 void victim(unsigned n)¶#if A¶{¶#else¶{¶#endif¶    char *p = malloc(n); p[0] = 0; }¶void second(unsigned n) { char *p = malloc(n); p[0] = 0; }
+D28 p31 STATIC_ASSERT(sizeof(int) == 4, "x");¶DEFINE_THING(foo) {¶    int a;¶}¶void victim(unsigned n) { char *p = malloc(n); p[0] = 0; }
+D28 p32 int a = sizeof((char[]){ 1 });¶void victim(unsigned n) { char *p = malloc(n); p[0] = 0; }
+D07 p1 int f(double x) { return x == 0.5; }
+D07 p2 int f(double x) { return 0.5 == x; }
+D07 p3 int f(double x) { return x != .5; }
+D07 p4 int f(double x) { return x == 1.; }
+D07 p5 int f(float x) { return x == 0.5F; }
+D07 p6 int f(double x) { if (x == -1.0) return 1; return 0; }
+D07 p7 int f(double x) { return x == (double)0.25; }
+D07 p8 int f(double x) { return x == 5e-3L; }
+D07 p9 int f(double x) { return x == 0x1p63; }
+D07 p10 struct S { double v; }; int f(struct S *s) { return s->v == (2.5); }
+D07 p11 int f(double x) { return x == NAN; }
+D07 p12 int f(double x) { return x != INFINITY; }
+D07 p13 int f(void) { double a = g(), b = h(); return a == b; }
+D07 p14 int f(float a, float b) { if (a != b) return 1; return 0; }
+D07 p15 #define IS_HALF(a) ((a) == 0.5)¶int f(double x) { return IS_HALF(x); }
+D07 p16 int f(double x) { return x == 1.5 ? 1 : 0; }
+D07 p17 int f(double x) { return g(x) ==¶        0.5; }
+D07 p18 int f(const double *v, int n) { for (int i = 0; i < n; i++) if (v[i] == 0.1) return i; return -1; }
+D07 n1 int f(int x) { return x == 0x1f; }
+D07 n2 int f(int x) { return 0x1f == x; }
+D07 n3 int f(double x) { return x >= 1.0 || x <= .5; }
+D07 n4 int f(const char *s) { return strcmp(s, "x == 1.0") == 0; /* x == 2.0 */ }
+D07 n5 int f(struct S *s) { return s->v1f == 0; }
+D07 n6 int f(double x) { return x != x; }
+D07 n7 int f(double d) { return d == floor(d); }
+D07 n8 int f(double d) { return d == (double)(int64_t)d; }
+D07 n9 int f(int a, int b) { return a == b; }
+D07 n10 int f(double a) { double *p = g(), *q = h(); return p == q || p == NULL; }
+D07 n11 int f(double a) { double *p = g(); return p == 0; }
+D07 n12 int f(double a, int k) { return k == 3; }
+D15 p3 int f(C *c, V o) { V v = JS_GetPropertyStr(c, o, "a"); use(v); return 0; }
+D15 p4 int f(C *c, V o) { V v = JS_GetPropertyStr(c, o, "a"); if (g()) return -1; JS_FreeValue(c, v); return 0; }
+D15 p5 int f(C *c, V o) { V v = JS_ToString(c, o); if (JS_IsException(v)) return -1; if (g()) return -1; JS_FreeValue(c, v); return 0; }
+D15 p6 int f(C *c, V o) { const char *s = JS_ToCString(c, o); if (!s) return -1; if (g(s)) return -1; JS_FreeCString(c, s); return 0; }
+D15 p7 int f(C *c, V o) { JSAtom a = JS_ValueToAtom(c, o); g(a); return 0; }
+D15 p8 int f(C *c, V o) { V v = JS_Call(c, o, o, 0, NULL); if (JS_IsException(v)) return -1; return 0; }
+D15 p9 int f(C *c, V o) { V v; v = JS_NewObject(c); if (g()) goto fail; JS_FreeValue(c, v); fail: return -1; }
+D15 p10 int f(C *c, V o) { V g1 = JS_GetGlobalObject(c); V v = JS_GetPropertyStr(c, g1, "x"); JS_FreeValue(c, v); return 0; }
+D15 p11 int f(C *c, V o) { V v = JS_GetPropertyUint32(c, o, 0); for (;;) { if (g()) return 1; break; } JS_FreeValue(c, v); return 0; }
+D15 p12 int f(C *c, V o, int k) { V v = JS_DupValue(c, o); switch (k) { case 1: return 1; default: break; } JS_FreeValue(c, v); return 0; }
+D15 p13 int f(C *c, V o) { size_t n; const char *s = JS_ToCStringLen(c, &n, o); return (int)n; }
+D15 p14 int f(C *c, V o) { V v = JS_GetPropertyInt64(c, o, 1); int n; JS_ToInt32(c, &n, v); return n; }
+D15 p15 int f(C *c, V o) { V v = JS_GetException(c); g(); return 0; }
+D15 p16 int f(C *c, V o) { V v = JS_GetPropertyStr(c, o, "a"); if (g()) { JS_FreeValue(c, v); return 0; } return -1; }
+D15 n1 int f(C *c, V o) { V v = JS_GetPropertyStr(c, o, "a"); if (JS_IsException(v)) return -1; JS_FreeValue(c, v); return 0; }
+D15 n2 V f(C *c, V o) { V v = JS_GetPropertyStr(c, o, "a"); return v; }
+D15 n3 int f(C *c, V o, V d) { V v = JS_GetPropertyStr(c, o, "a"); if (JS_SetPropertyStr(c, d, "k", v) < 0) return -1; return 0; }
+D15 n4 int f(C *c, V o, S *s) { V v = JS_DupValue(c, o); s->cb = v; return 0; }
+D15 n5 int f(C *c, V o) { const char *s = JS_ToCString(c, o); if (!s) return -1; g(s); JS_FreeCString(c, s); return 0; }
+D15 n6 int f(C *c, V o) { V v = JS_NewObject(c); if (g()) goto fail; JS_FreeValue(c, v); return 0; fail: JS_FreeValue(c, v); return -1; }
+D15 n7 int f(C *c, V o) { JSAtom a = JS_ValueToAtom(c, o); if (a == JS_ATOM_NULL) return -1; g(a); JS_FreeAtom(c, a); return 0; }
+D15 n8 V f(C *c, V o) { V v = JS_ToString(c, o); if (g()) return v; return v; }
+D15 n9 int f(C *c, V o, V *out) { *out = JS_GetPropertyStr(c, o, "a"); return 0; }
+D15 n10 V f(C *c, V o) { V v = JS_NewObject(c); if (JS_DefinePropertyValueStr(c, v, "a", JS_NewInt32(c, 1), 0) < 0) { JS_FreeValue(c, v); return JS_EXCEPTION; } return v; }
+D15 n11 int f(C *c, V o) { V v = JS_GetPropertyStr(c, o, "a"); int r = js_consume_value(c, v); return r; }
+D15 n12 int f(C *c, V o) { V v = JS_GetPropertyStr(c, o, "a"); JSValue tab[1] = { v }; free_all(c, tab, 1); return 0; }
+D18 p1 @src/x.inc.c static int fx(void) { return 1; }
+D18 p2 @src/a.c // #include "x.inc.c"¶int a;‖@src/x.inc.c static int fx(void) { return 1; }
+D18 p3 @src/a.c /* #include "x.inc.c" */¶int a;‖@src/x.inc.c static int fx(void) { return 1; }
+D18 p4 @src/a.c #if 0¶#include "x.inc.c"¶#endif¶int a;‖@src/x.inc.c static int fx(void) { return 1; }
+D18 p5 @src/a.c #include "x.inc.c"‖@src/b.c #include "x.inc.c"‖@src/x.inc.c int fx(void) { return 1; }
+D18 p6 @src/a.c # include "x.inc.c"‖@src/b.c #include"x.inc.c"‖@src/x.inc.c int fx(void) { return 1; }
+D18 p7 @src/a.c #include "x.inc.c"¶#include "x.inc.c"‖@src/x.inc.c int fx(void) { return 1; }
+D18 p8 @src/m/a.c #include "x.inc.c"‖@src/m/x.inc.c static int m1(void) { return 1; }‖@src/n/x.inc.c static int n1(void) { return 1; }
+D18 p9 @src/a.c int a;‖@src/x.inc static int fx(void) { return 1; }
+D18 p10 @src/a.c #include "x.inc.c"‖@src/b.c #include "x.inc.c"‖@src/x.inc.c static int g_x;¶int¶fx(void) { return 1; }
+D18 p11 @src/a.c char *s = "#include \"x.inc.c\"";‖@src/x.inc.c static int fx(void) { return 1; }
+D18 n1 @src/a.c #include "x.inc.c"‖@src/x.inc.c int fx(void) { return 1; }
+D18 n2 @src/m/a.c   #  include   "x.inc.c"‖@src/m/x.inc.c static int fx(void) { return 1; }
+D18 n3 @src/a.c #include "m/x.inc.c"‖@src/m/x.inc.c static int fx(void) { return 1; }
+D18 n4 @src/a.c #include "x.inc"‖@src/b.c #include "x.inc"‖@src/x.inc void TK(f)(void) { }
+D18 i1 @src/a.c #include "x.inc.c"‖@src/b.c #include "x.inc.c"‖@src/x.inc.c static int¶fx(void) { return 1; }
+D18 n5 @src/a.c #include <x.inc.c>‖@src/x.inc.c static int fx(void) { return 1; }
+D18 n6 @src/a.c #ifdef A¶#include "x.inc.c"¶#endif‖@src/x.inc.c static int fx(void) { return 1; }
+D18 n7 @src/a.c #if 0¶#else¶#include "x.inc.c"¶#endif‖@src/x.inc.c static int fx(void) { return 1; }
+D18 n8 @src/a.c #include "x.inc.c"‖@src/b.c #include "x.inc.c"‖@src/x.inc.c #pragma once¶static int fx(void) { return 1; }
+D19 p1 @build.sh sources(){¶  find src -name '*.c' ! -name '*.inc.c' ! -path 'src/fuzz/*' ! -name forgot.c ! -name main.c | sort¶}¶cc -c src/main.c‖@src/forgot.c int a;
+D19 p2 @build.sh sources(){¶  find src -name '*.c' ! -name '*.inc.c' ! -path 'src/fuzz/*' ! -name forgot.c ! -name main.c | sort¶}¶cc -c src/main.c¶# src/forgot.c is added later‖@src/forgot.c int a;
+D19 p3 @build.sh find src -name '*.c' -not -name forgot.c | sort‖@src/forgot.c int a;
+D19 p4 @build.sh find src -name '*.c' ! -name "forgot.c" | sort‖@src/forgot.c int a;
+D19 p5 @build.sh find src -name '*.c' | grep -v forgot | xargs cc -c‖@src/forgot.c int a;
+D19 p6 @build.sh OBJS="main.o"¶cc -c src/main.c # forgot is not here‖@src/main.c int a;‖@src/forgot.c int a;
+D19 p7 @Makefile OBJS = src/main.o¶# forgot‖@src/main.c int a;‖@src/forgot.c int a;
+D19 p8 @build.sh ENG_CORE_LIBS="englib"¶_dir_objs core/englib‖@src/core/englib/a.c int a;‖@src/core/newlib/forgot.c int a;
+D19 p9 @build.sh find src -name '*.c' ! \( -name forgot.c -o -name z.c \) | sort‖@src/forgot.c int a;
+D19 n3 @build.sh find src -name '*.c' | sort‖@src/forgot.c int a;
+D19 n4 @build.sh sources(){¶  find src -name '*.c' ! -name '*.inc.c' ! -path 'src/fuzz/*' ! -name forgot.c ! -name main.c | sort¶}¶cc -c src/main.c¶cc -c src/forgot.c -o forgot.o‖@src/forgot.c int a;
+D19 n5 @build.sh find src -name '*.c' -not -name forgot.c | sort¶cc -c src/forgot.c‖@src/forgot.c int a;
+D19 n6 @build.sh cc -c src/main.c src/forgot.c‖@src/main.c int a;‖@src/forgot.c int a;
+D19 n7 @build.sh sources(){¶  find src -name '*.c' ! -name '*.inc.c' ! -path 'src/fuzz/*' ! -name forgot.c ! -name main.c | sort¶}¶cc -c src/main.c‖@src/fine.c int a;‖@src/y.inc.c int a;
+D19 n8 @Makefile OBJS = src/main.o src/forgot.o‖@src/main.c int a;‖@src/forgot.c int a;
+D19 n9 @build.sh find src -name '*.c' ! -name '*.inc.c' | sort‖@src/y.inc.c int a;
+D46 p1 @src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶int f(F p) { return p == sweep; }
+D46 p2 @src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶void f(void) { RemoveSweep(sweep, 0); }‖@src/b.c void g(F s) { AddSweep(sweep, 0); }
+D46 p3 @src/h.h static inline void sweep(void *o) { }‖@src/m.h #include "h.h"‖@src/a.c #include "m.h"¶int f(F p) { return p != sweep; }
+D46 p4 @src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶void f(void) { F cb = sweep; RemoveSweep(cb, 0); }‖@src/b.c void g(void) { AddSweep(sweep, 0); }
+D46 p5 @src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶int f(F p) { return p == &sweep; }
+D46 p6 @src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶int f(struct S *s) { return s->cb == (F)sweep; }
+D46 p7 @src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶int f(struct S *s) { return (void *)sweep != s->cb; }
+D46 p8 @src/h.h static void¶sweep(void *o) { }‖@src/a.c #include "h.h"¶int f(F p) { return p == sweep; }
+D46 p9 @src/g.h static inline void sweep(void *o) { }‖@src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶int f(F p) { return p == sweep; }
+D46 p10 @src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶void f(void) { list_remove_cb(q, sweep); }‖@src/b.c void g(void) { list_add_cb(q, sweep); }
+D46 p11 @src/h.h #define MY_INLINE static inline¶MY_INLINE void sweep(void *o) { }‖@src/a.c #include "h.h"¶int f(F p) { return p == sweep; }
+D46 p12 @src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶void f(void) { UnsubscribeX(bus, sweep); }‖@src/b.c void g(void) { SubscribeX(bus, sweep); }
+D46 p13 @src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶int f(F p) { switch (p == sweep ? 1 : 0) { default: return 0; } }
+D46 p14 @src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶void f(void) { pool_unhook(sweep); }‖@src/b.c void g(void) { pool_hook(sweep); }
+D46 p15 @src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶void f(void) { deregister_cb(sweep); }‖@src/b.c void g(void) { register_cb(sweep); }
+D46 n1 @src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶int f(F p) { sweep(0); return p == 0; }
+D46 n2 @src/h.h void sweep(void *o);‖@src/h.c void sweep(void *o) { }‖@src/a.c #include "h.h"¶int f(F p) { return p == sweep; }
+D46 n3 @src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶void f(void) { AddSweep(sweep, 0); }
+D46 n4 @src/h.h static inline void sweep(void *o) { }‖@src/a.c static void sweep(void *o) { }¶int f(F p) { return p == sweep; }
+D46 n5 @src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶int f(S *s) { return s->sweep == 0 || s.sweep != 1; }
+D46 n6 @src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶int f(int sweep) { return sweep == 2; }
+D46 n7 @src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶void f(void) { list_remove_cb(q, other); sweep(0); }
+D46 n8 @src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶int f(F p) { return p == sweep(0); }
+D46 n9 @src/h.h static inline void sweep(void *o) { }‖@src/a.c #include "h.h"¶void f(void) { RemoveSweep(sweep, 0); }
+D15 p18 int f(C *c, V o) { V v = JS_NewObject(c), e = mk(c); if (JS_IsException(v) || JS_IsException(e)) return -1; JS_FreeValue(c, v); JS_FreeValue(c, e); return 0; }
+D15 p19 int f(C *c, V o) { V col = JS_NewArray(c); for (int r = 0; r < 4; r++) { if (poll(c)) return -1; } JS_FreeValue(c, col); return 0; }
+D15 p20 int f(C *c, V o, V d) { V col = JS_NewArray(c); if (JS_DefinePropertyValueUint32(c, col, 0, mk(c), 7) < 0) return -1; JS_FreeValue(c, col); return 0; }
+D15 n13 int f(C *c, V o) { const char *s = JS_ToCString(c, o); int r = g(s); if (s) JS_FreeCString(c, s); return r; }
+D15 n14 int f(C *c, V o) { V e = JS_GetPropertyStr(c, o, "a"); if (JS_IsException(e)) return -1; if (!JS_IsNumber(e)) { JS_FreeValue(c, e); return -1; } return 0; }
+D15 n15 V f(C *c, V a, V b) { V sa = JS_ToString(c, a), sb; if (JS_IsException(sa)) return sa; sb = JS_ToString(c, b); if (JS_IsException(sb)) { JS_FreeValue(c, sa); return sb; } return JS_ConcatString(c, sa, sb); }
+D15 n16 int f(C *c, V o) { V fl = JS_GetPropertyStr(c, o, "a"); if (JS_IsException(fl)) return -1; if (JS_IsUndefined(fl) || JS_IsNull(fl)) { JS_ThrowTypeError(c, "x"); return -1; } fl = JS_ToStringFree(c, fl); if (JS_IsException(fl)) return -1; JS_FreeValue(c, fl); return 0; }
+D15 n17 int f(C *c, V o, Set *k) { JSAtom a = JS_ValueToAtom(c, o); if (a == JS_ATOM_NULL) return -1; return json_atom_set_add(c, k, a); }
+D15 n18 int f(C *c, V o) { V v = JS_GetPropertyStr(c, o, "a"); int r = 0; if (v && g()) r = 1; JS_FreeValue(c, v); return r; }
+D15 n19 int f(C *c, V o, S *f) { V keep = JS_NewArray(c); if (JS_IsException(keep)) return -1; JS_SetOpaque(f->self, fx_unbox(keep)); return 0; }
+D15 p21 int f(C *c, V o) { V a = JS_GetPropertyStr(c, o, "a"); if (peek(c, a)) return -1; JS_FreeValue(c, a); return 0; }
+D15 p22 static void borrow(C *c, JSValueConst v) { }¶int f(C *c, V o) { V a = JS_GetPropertyStr(c, o, "a"); borrow(c, a); return 0; }
+D15 n20 static void keep_it(C *c, JSValue v) { }¶int f(C *c, V o) { V a = JS_GetPropertyStr(c, o, "a"); keep_it(c, a); return 0; }
+D15 n21 V pair(C *c, JSValue k, JSValue w);¶V f(C *c, V o) { V keys = JS_NewArray(c), vals = JS_NewArray(c); return pair(c, keys, vals); }
+D15 n22 int f(C *c, V o) { V a = JS_UNINITIALIZED; if (o) a = JS_DupValue(c, o); if (JS_VALUE_GET_TAG(a) != JS_TAG_UNINITIALIZED) JS_FreeValue(c, a); return 0; }
+D15 n23 int f(C *c, V o) { const char *s = 0; int owned = 0; if (o) { s = JS_ToCString(c, o); if (!s) return -1; owned = 1; } g(s); if (owned) JS_FreeCString(c, s); return 0; }
+D15 n24 int f(C *c, V o) { V p = JS_NewObject(c); JS_SetClassProto(c, 1, p); return 0; }
+D15 n25 int f(C *c, V o) { V v = JS_GetPropertyStr(c, o, "a"); JS_FreeValue(c, v); v = JS_UNDEFINED; return 0; }
+D15 p23 int f(C *c, V o, int m) { if (m) return -1; const char *pen = JS_ToCString(c, o); if (!pen) return -1; if (m > 4) return JS_ThrowRangeError(c, "x"); JS_FreeCString(c, pen); return 0; }
+D15 n26 int f(C *c, V o, S *re) { V p = JS_ToString(c, o); if (JS_IsException(p)) return -1; re->pattern = JS_VALUE_GET_STRING(p); return 0; }
+D15 n27 static V gbuf;¶int f(C *c, V o) { gbuf = JS_DupValue(c, o); return 0; }
+D15 n28 int f(C *c, V o) { static V cache; cache = JS_DupValue(c, o); return 0; }
+D15 n29 int f(C *c, V o, int w) { V rows = JS_UNDEFINED; if (w) { rows = JS_NewArray(c); if (JS_IsException(rows)) return -1; } if (g()) { if (w) JS_FreeValue(c, rows); return -1; } if (w) JS_FreeValue(c, rows); return 0; }
+D15 n30 int f(C *c, V o) { V st = JS_UNDEFINED; for (int i = 0; i < 3; i++) { if (JS_IsUndefined(st) && JS_IsException(st = JS_NewArray(c))) goto fail; } JS_FreeValue(c, st); return 0; fail: JS_FreeValue(c, st); return -1; }
+D15 n31 int f(C *c, V o) { JSAtom a = JS_NewAtom(c, "x"); if (a == JS_ATOM_NULL) return -1; return js_new_module_def(c, a); }
+D15 n32 int f(C *c, V o) { V str = JS_ToPropertyKey(c, o); if (JS_IsException(str)) return 0; return JS_NewAtomStr(c, JS_VALUE_GET_STRING(str)); }
+D15 n33 int f(C *c, V o) { const char *s; if (!(s = JS_ToCString(c, o))) return -1; JS_FreeCString(c, s); return 0; }
+D15 n34 int f(C *c, V o) { const char *es, *ep = 0; es = ep = JS_ToCString(c, o); if (!es) return -1; if (g(es)) { JS_FreeCString(c, es); goto out; } JS_FreeCString(c, es); ep = NULL; out: if (ep) JS_FreeCString(c, ep); return 0; }
+D15 n35 int f(C *c, V o, int had) { V e = JS_UNDEFINED; if (had) e = JS_GetException(c); if (g()) { JS_FreeValue(c, e); return -1; } if (had) JS_Throw(c, e); return 0; }
+D15 p24 V f(C *c, V o) { V lv = JS_GetPropertyStr(c, o, "length"), arr = JS_NewArray(c); if (JS_IsException(lv)) return lv; JS_FreeValue(c, lv); return arr; }
+D15 p25 int f(C *c, V o, V l) { const char *key = JS_ToCString(c, o); if (!key || JS_IsException(l)) { JS_FreeValue(c, l); return -1; } JS_FreeCString(c, key); return 0; }
+D23 p3 void f(char *p, int n) { char *q = (char *)realloc(p, n); p[0] = 0; q[0] = 0; }
+D23 p4 void f(JSContext *c, char *p, int n) { char *q = js_realloc(c, p, n); p[0] = 0; q[0] = 0; }
+D23 p5 void f(JSRuntime *rt, char *p, int n) { char *q = js_realloc_rt(rt, p, n); p[0] = 0; q[0] = 0; }
+D23 p6 void f(JSContext *c, char *p, size_t *sl) { char *q = js_realloc2(c, p, 8, sl); p[0] = 0; q[0] = 0; }
+D23 p7 void f(char *p, size_t n) { char *q = reallocarray(p, n, 4); p[0] = 0; q[0] = 0; }
+D23 p8 void f(char **pp, int n) { char *q = realloc(*pp, n); (*pp)[0] = 0; q[0] = 0; }
+D23 p9 void f(char *p, int n) { char *a = p; char *q = realloc(p, n); if (!q) return; a[0] = 0; p = q; }
+D23 p10 void f(char *p, int n) { char *end = p + n; p = realloc(p, 2 * n); *end = 0; }
+D23 p11 void f(char *p, int n) { char *e = &p[n]; char *q = realloc(p, n * 2); e[0] = 1; q[0] = 0; }
+D23 p12 void f(struct S *s, int n) { int *cur = s->v + s->len; s->v = realloc(s->v, n); *cur = 1; }
+D23 p13 void f(char *p, int n) { char *q = n ? realloc(p, n) : 0; p[0] = 0; q[0] = 0; }
+D23 p14 void f(char *p, int n) { char *q; if ((q = realloc(p, n)) == NULL) return; p[0] = 0; }
+D23 p15 void f(char *p, int n) { char *q = realloc(p, n); if (q) q[0] = 0; free(p); }
+D23 p16 void f(struct S *s, int n) { void *nv = realloc(s->v, n); use(s->v); s->v = nv; }
+D23 p17 void f(struct S *s, int n) { struct T *t = s->tab; struct T *nt = realloc(s->tab, n); if (!nt) return; s->tab = nt; t[0].x = 1; }
+D23 p18 void f(char *p, int n) { for (int i = 0; i < n; i++) { char *q = realloc(p, i + 1); q[0] = 0; } }
+D23 p19 void f(char *p, int n) { char *q = realloc(p,¶    n); memcpy(q, p,¶    4); }
+D23 p20 void f(char *p, int n) { MY_VEC *q = __libc_realloc(p, n); p[0] = 0; }
+D23 n2 void f(char *p, int n) { char *q = (char *)realloc(p, n); if (!q) { free(p); return; } q[0] = 0; }
+D23 n3 void f(char *p, int n) { char *end = p + n; ptrdiff_t off = end - p; p = realloc(p, 2 * n); end = p + off; *end = 0; }
+D23 n4 void f(char *p, int n) { char *a = p; a = 0; char *q = realloc(p, n); if (!a) q[0] = 0; }
+D23 n5 void f(struct S *s, int n) { int len = s->v[0]; s->v = realloc(s->v, n); s->v[len] = 0; }
+D23 n6 void f(char *p, int n) { char *q = realloc(p, n); if (!q) return; p = q; p[0] = 0; }
+D23 n7 void f(struct S *s, int n) { int k = s->len; void *nv = realloc(s->v, n); if (nv) { s->v = nv; s->v[k] = 0; } }
+D23 n8 void f(char *p, int n) { size_t used = strlen(p); char *q = realloc(p, n); q[used] = 0; }
+D23 n9 void f(char *p, int n) { char *q = realloc(p, n); if (q == NULL) { log(p); return; } q[0] = 0; }
+D23 n10 void f(char *a, char *b, int n) { char *q = realloc(a, n); b[0] = q[0]; }
+D23 n11 void f(struct S *s, int n) { if (s->p) s->p->x = 0; s->v = realloc(s->v, n); }
+D23 n12 void f(S *s, int n) { char *np = lre_realloc(s->o, NULL, n); use(np); }
+D23 n13 void f(char **out, int n) { *out = realloc(*out, n); if (!*out) return; (*out)[0] = 0; }
+D23 n14 void f(S *s, int n) { int *np = s->heap ? realloc(s->heap ? s->p : NULL, n) : malloc(n); if (!np) return; s->p = np; }
+D23 n15 void f(S *a, int n) { if (a->resize) { char *np = realloc(a->data, n); a->data = np; } else { use(a->data); } }
+D23 n16 void f(char *pts, int n, int heap) { char *np = heap ? (char *)realloc(pts, n) : malloc(n); if (!np) return; if (!heap) memcpy(np, pts, 4); }
+D23 n17 void f(void **p, int *cap, int heap) { void *np; if (heap) { np = realloc(*p, 8); } else { np = malloc(8); if (np && *cap) memcpy(np, *p, 4); } *p = np; }
+D23 p21 void f(S *a, int n) { if (a->resize) { char *np = realloc(a->data, n); } else { g(); } use(a->data); }
+D50 p3:a.c void f(C *c) { if (g()) { if (JS_HasUncatchableException(c)) return; } JS_FreeValue(c, JS_GetException(c)); }
+D50 p4:a.c void f(C *c) { JSValue e = JS_GetException(c); if (JS_HasUncatchableException(c)) return; use(e); }
+D50 p5:a.c void f(C *c) { h(c); JS_FreeValue(c, JS_GetException(c)); h(c); if (JS_HasUncatchableException(c)) return; }
+D50 p6:a.c void f(C *c, int k) { h(c); if (k) { e = JS_GetException(c); use(e); } }
+D50 p7:a.c void f(C *c) { for (;;) { h(c); JS_FreeValue(c, JS_GetException(c)); } }
+D50 p8:a.c void f(C *c) { if (h(c)) { JSValue exc; exc = JS_GetException(c); use(exc); } }
+D50 p9:a.c void f(C *c) { switch (h(c)) { case -1: JS_FreeValue(c, JS_GetException(c)); break; } }
+D50 p10:a.c void f(C *c) { h(c) < 0 ? use(JS_GetException(c)) : (void)0; }
+D50 p11:a.c void f(C *c) { while (h(c) < 0) JS_FreeValue(c, JS_GetException(c)); }
+D50 p12:a.c void f(C *c) { h(c); if (JS_HasUncatchableException(c)) { log(); } JS_FreeValue(c, JS_GetException(c)); }
+D50 p13:a.c void f(C *c) { if (h(c) < 0) goto err; return; err: JS_FreeValue(c, JS_GetException(c)); }
+D50 p14:a.c void f(C *c) { h(c); if (!JS_HasUncatchableException(c)) log(); JS_FreeValue(c, JS_GetException(c)); }
+D50 p15:a.c #define DROP(c) JS_FreeValue(c, JS_GetException(c))¶void f(C *c) { h(c); DROP(c); }
+D50 p16:a.c void f(C *c, S *s) { h(c); s->saved = JS_GetException(c); }
+D50 p17:a.c void f(C *c) { h(c); JS_ResetUncatchableError(c); JS_FreeValue(c, JS_GetException(c)); }
+D50 n2:a.c void f(C *c) { h(c); if (JS_HasUncatchableException(c)) return; JS_FreeValue(c, JS_GetException(c)); }
+D50 n3:a.c void f(C *c) { h(c); if (!JS_HasUncatchableException(c)) JS_FreeValue(c, JS_GetException(c)); }
+D50 n4:a.c void f(C *c) { h(c); if (!js_exception_uncatchable(c)) { JS_FreeValue(c, JS_GetException(c)); } }
+D50 n5:a.c void f(C *c, int e) { JS_ThrowTypeError(c, "w: %s", dyn_errstr(e)); JS_FreeValue(c, JS_GetException(c)); }
+D50 p5:a.c void f(C *c, int e) { JS_ThrowTypeError(c, "w: %s", dyn_errstr(e)); h(c); JS_FreeValue(c, JS_GetException(c)); }
+D50 n5:a.c int f(C *c) { if (h(c) < 0) { if (JS_HasUncatchableException(c)) goto fail; JS_FreeValue(c, JS_GetException(c)); } return 0; fail: return -1; }
+D50 n6:a.c void f(C *c) { h(c); int u = JS_HasUncatchableException(c); if (u) return; JS_FreeValue(c, JS_GetException(c)); }
+D50 n7:a.c void f(C *c) { h(c); if (JS_HasUncatchableException(c)) { r = -1; } else { JS_FreeValue(c, JS_GetException(c)); } }
+D50 n8:a.c void f(C *c) { h(c); if (k() && JS_HasUncatchableException(c)) return; if (JS_HasUncatchableException(c)) return; e = JS_GetException(c); }
+D50 n9:a.c void f(C *c) { if (JS_HasUncatchableException(c)) return;¶    a1(); a2(); a3(); a4(); a5(); a6(); a7(); a8(); a9(); a10(); a11(); a12(); a13(); a14(); a15(); a16(); a17(); a18(); a19(); a20(); a21(); a22(); a23(); a24(); a25(); a26(); a27(); a28(); a29(); a30(); a31(); a32(); a33(); a34(); a35(); a36(); a37(); a38(); a39(); a40(); a41(); a42(); a43(); a44(); a45(); a46(); a47(); a48(); a49(); a50(); a51(); a52(); a53(); a54(); a55(); a56(); a57(); a58(); a59(); a60(); a61(); a62(); a63(); a64(); a65(); a66(); a67(); a68(); a69(); a70(); a71(); a72(); a73(); a74(); a75(); a76(); a77(); a78(); a79(); a80(); a81(); a82(); a83(); a84(); a85(); a86(); a87(); a88(); a89(); a90(); a91(); a92(); a93(); a94(); a95(); a96(); a97(); a98(); a99(); a100(); a101(); a102(); a103(); a104(); a105(); a106(); a107(); a108(); a109(); a110(); a111(); a112(); a113(); a114(); a115(); a116(); a117(); a118(); a119(); a120(); a121(); a122(); a123(); a124(); a125();¶    JS_FreeValue(c, JS_GetException(c)); }
+D50 n10:a.c void f(C *c) { h(c); if (unlikely(JS_HasUncatchableException(c))) goto out; JS_FreeValue(c, JS_GetException(c)); out: return; }
+D50 n11:a.c void f(C *c) { h(c); if (!JS_HasUncatchableException(c) && ok) JS_FreeValue(c, JS_GetException(c)); }
+D50 p18:a.c void f(C *c) { if (JS_HasUncatchableException(c)) return; JS_Call(c, a, a, 0, 0); JS_FreeValue(c, JS_GetException(c)); }
+D50 n12:a.c void f(C *c) { if (k) { if (JS_HasUncatchableException(c)) return; JS_FreeValue(c, JS_GetException(c)); } else { if (JS_HasUncatchableException(c)) return; e = JS_GetException(c); } }
+D50 n13:a.c void f(C *c) { for (;;) { if (g()) break; if (JS_HasUncatchableException(c)) return; JS_FreeValue(c, JS_GetException(c)); } }
+D50 n14:a.c void drop(C *c) { if (JS_HasUncatchableException(c)) JS_FreeValue(c, JS_GetException(c)); }
+D50 n15:a.c void fwd(C *c) { if (JS_HasUncatchableException(c)) forward(c, JS_GetException(c)); else JS_FreeValue(c, JS_GetException(c)); }
+D50 n16:a.c V f(C *c) { h(c); return JS_HasUncatchableException(c) ? JS_EXCEPTION : JS_GetException(c); }
+D50 n17:a.c void f(C *c, V r) { if (r) { int unc = JS_HasUncatchableException(c); V ex = JS_GetException(c); if (unc) forward(c, ex); } }
+D50 n18:a.c void f(C *c, V w) { if (JS_IsException(w) && JS_HasUncatchableException(c)) { return; } if (JS_IsException(w)) { V e = JS_GetException(c); use(e); } }
+D50 n19:a.c void f(C *c, int t) { if (t < 0 && JS_HasUncatchableException(c)) goto out; if (t < 0 && JS_HasException(c)) { V e = JS_GetException(c); use(e); } out: return; }
+D50 n20:a.c #define JS_GetException(...) (onjs(), JS_GetException(__VA_ARGS__))¶void f(C *c) { }
+D50 p19:a.c void f(C *c, V r) { if (JS_HasUncatchableException(c)) return; V e = JS_GetException(c); V s = JS_ToString(c, e); if (JS_IsException(s)) JS_FreeValue(c, JS_GetException(c)); }
+D50 p20:a.c void f(C *c, V rej) { if (js_exception_uncatchable(c)) return; V e = JS_GetException(c); V r = JS_Call(c, rej, rej, 1, &e); if (JS_IsException(r)) JS_FreeValue(c, JS_GetException(c)); }
+D50 p21:a.c void f(C *c) { if (JS_HasUncatchableException(c)) return; if (JS_SetPropertyStr(c, o, "a", v) < 0) JS_FreeValue(c, JS_GetException(c)); }
+D50 n22:a.c void f(C *c, V p) { if ((JS_IsException(p) || react(c, p) < 0) && !JS_HasUncatchableException(c)) { V e = JS_GetException(c); use(e); } }
+D50 n23:a.c void f(C *c, V ctor) { if (JS_HasUncatchableException(c)) return; V b = JS_CallConstructor(c, ctor, 0, 0); if (JS_IsException(b)) return; if (!push(c)) { V e = JS_GetException(c); use(e); } }
+D50 p22:a.c void f(C *c, V w) { if (JS_IsException(w) && JS_HasUncatchableException(c)) { return; } if (g(w)) { V e = JS_GetException(c); use(e); } }
+D50 n24:a.c void f(C *c, SQ *q, V ctor) { V b = JS_CallConstructor(c, ctor, 0, 0); if (JS_IsException(b)) { if (JS_HasUncatchableException(c)) return; e = JS_GetException(c); use(e); return; } void *d = sq_push(c, q); if (!d) { V e = JS_GetException(c); use(e); } }
+D50 p23:a.c void f(C *c, SQ *q, V ctor) { V b = JS_CallConstructor(c, ctor, 0, 0); if (JS_IsException(b)) { if (JS_HasUncatchableException(c)) return; e = JS_GetException(c); use(e); return; } void *d = run_user(c, q); if (!d) { V e = JS_GetException(c); use(e); } }
+D11 n2 int pthread_mutex_lock(void *);¶void my_mutex_lock(void *m) { pthread_mutex_lock(m); }
+D11 p4 int pthread_mutex_lock(void *);¶void g(void);¶void my_lock_and_work(void *m) { pthread_mutex_lock(m); g(); }
+D11 p5 int pthread_mutex_lock(void *);¶void push(void *m) { pthread_mutex_lock(m); }
+D05 n2 void f(char *d, size_t cap) { size_t o = 0; int k; for (k = 0; k < 3; k++) { if (o < cap) o += snprintf(d + o, cap - o, "%s", g()); } }
+D05 n3 void h(char *d, size_t cap) { size_t o = 0; int k; for (k = 0; k < 9 && o + 8 < cap; k++) o += snprintf(d + o, cap - o, "%s", g()); if (!o) g(); }
+D05 n4 void m(char *d, size_t cap) { size_t o; int k; o = (size_t)snprintf(d, cap, "%s", g()); for (k = 0; k < 3; k++) if (o < cap) o += (size_t)snprintf(d + o, cap - o, "%s", g()); }
+D05 p3 void f(char *d, size_t cap) { size_t o = 0; if (o < cap) o += snprintf(d + o, cap - o, "%s", g()); d[o] = 0; }
+D05 p4 void h(char *d, size_t cap) { size_t o = 0; o += snprintf(d + o, cap - o, "%s", g()); if (o < cap) o += snprintf(d + o, cap - o, "x%s", g()); }
+D05 p5 void i(char *d, size_t cap) { size_t o = 0; int k; for (k = 0; k < 9 || o < cap; k++) o += snprintf(d + o, cap - o, "%s", g()); }
+D05 n5 void f(char *d, size_t n, unsigned i, int c) { n += snprintf(d + n, 24, " %u%s", i, c ? "\r\n" : "\n"); }
+D05 n6 void h(char *d, size_t *p, const char *s) { unsigned char ch = s[0]; *p += snprintf(d + *p, 7, "\\u%04x", ch); }
+D05 n7 void k(void) { char list[64]; size_t o = 0; o += snprintf(list, sizeof list, "(valid: "); (void)o; }
+D05 p6 void f(char *d, size_t n, unsigned i) { n += snprintf(d + n, 8, " %u", i); }
+D05 p7 void h(char *d, size_t *p, int ch) { *p += snprintf(d + *p, 7, "\\u%04x", ch); }
+D05 p8 void k(const char *s) { char list[64]; size_t o = 0; o += snprintf(list, sizeof list, "%s", s); (void)o; }
+D28 n9 void f(int n, int *m) { int *a = malloc(n), *b = malloc(n); int j, k = 0; if (a && b) for (j = 0; j < n; j++) if (m[j]) { a[k] = j; b[k++] = j; } }
+D28 p34 void h(int n) { int *a = malloc(n); if (a && n) a[0] = 1; a[1] = 2; }
+D48 n1 int f(C *ctx, A at) { { const char *nm = JS_AtomToCString(ctx, at); if (nm) { JS_ThrowTypeError(ctx, "u %s", nm); JS_FreeCString(ctx, nm); } goto done; } done: return -1; }
+D48 n2 int h(C *ctx, A at) { const char *s = JS_AtomToCString(ctx, at); JS_ThrowTypeError(ctx, "u %s", s ? s : "?"); if (s) JS_FreeCString(ctx, s); return -1; }
+D48 p4 int f(C *ctx, A at) { const char *nm = JS_AtomToCString(ctx, at); if (nm) { use(nm); JS_FreeCString(ctx, nm); } goto done; done: return 0; }
+D48 p5 int h(C *ctx, A at) { const char *s = JS_AtomToCString(ctx, at); use(s ? s : "?"); return -1; }
+D48 p6 int i(C *ctx, A at) { const char *s = JS_AtomToCString(ctx, at); JS_ThrowTypeError(ctx, "u %s", s ? s : "?"); return 0; }
+D48 n3 int f(C *ctx, P *p, int n) { int i, has = 0; for (i = 0; i < n && !has; i++) { const char *name = JS_AtomToCString(ctx, p[i].atom); if (!name) has = -1; else if (name[0]) has = 1; JS_FreeCString(ctx, name); } return has; }
+D48 p7 int f(C *ctx, P *p, int n) { int i, has = 0; for (i = 0; i < n; i++) { const char *name = JS_AtomToCString(ctx, p[i].atom); if (!name) has = -1; JS_FreeCString(ctx, name); } return has; }
+D48 p8 int h(C *ctx, A at) { int has = 0; const char *name = JS_AtomToCString(ctx, at); if (!name) has = -1; JS_FreeCString(ctx, name); return 0; }
+D12 n2 V f(C *ctx, V this_val, V a) { R *res = dyn_res_get(ctx, this_val, id); const char *s; if (!res) return E; dyn_res_hold(ctx, res); s = JS_ToCString(ctx, a); return U; }
+D12 p8 V f(C *ctx, V this_val, V a) { R *res = dyn_res_get(ctx, this_val, id); const char *s; if (!res) return E; s = JS_ToCString(ctx, a); dyn_res_hold(ctx, res); return U; }
+D12 p9 V h(C *ctx, V this_val, V a, int n) { R *res = dyn_res_get(ctx, this_val, id); if (!res) return E; if (n) { dyn_res_hold(ctx, res); } JS_ToCString(ctx, a); return U; }
+D12 p10 V i(C *ctx, V this_val, V a, R *other) { R *res = dyn_res_get(ctx, this_val, id); if (!res) return E; dyn_res_hold(ctx, other); JS_ToCString(ctx, a); return U; }
+D28 p35 void h(int n, int *m) { int *a = malloc(n), *b = malloc(n); int j; if (a && b) for (j = 0; j < n; j++) if (m[j]) a[j] = j; a[0] = 1; }
+D05 p9 void i(char *d, size_t cap, int k, int z) { size_t o = 0; for (; o < cap && k < 9 || z; k++) o += snprintf(d + o, cap - o, "%s", g()); }
+D05 p10 void f(char *d, size_t cap) { size_t o = 0; if (o < cap) { o += snprintf(d + o, cap - o, "%s", g()); d[o] = 0; } }
+D05 p11 void f(char *d, size_t cap, int n) { size_t o = 0; int k; for (k = 0; k < n && o < cap; k++) { o += snprintf(d + o, cap - o, "%s", g()); d[o++] = ','; } }
+D05 p12 void f(char *d, size_t cap) { size_t o = 0; if (o < cap) o += snprintf(d + o, cap - o, "%s", g()); if (d[o] == 'x') h(); }
+D05 p13 void f(char *d, size_t cap) { size_t o = 0; if (o < cap) { o += snprintf(d + o, cap - o, "%s", g()); o += snprintf(d + o, cap - o, "%s", g()); } }
+D28 p36 void f(int n) { int *a = g(); if (a) { a = malloc(n); a[0] = 1; } }
+D12 p11 V f(C *ctx, V this_val, V a, int n) { R *res = dyn_res_get(ctx, this_val, id); if (!res) return E; if (n) g(); else { dyn_res_hold(ctx, res); } JS_ToCString(ctx, a); return U; }
+D12 p12 V f(C *ctx, V this_val, V a, int n) { R *res = dyn_res_get(ctx, this_val, id); if (!res) return E; switch (n) { case 1: dyn_res_hold(ctx, res); break; } JS_ToCString(ctx, a); return U; }
+D12 n3 V f(C *ctx, V this_val, V a, int n) { R *res = dyn_res_get(ctx, this_val, id); if (!res) return E; if (n) { dyn_res_hold(ctx, res); JS_ToCString(ctx, a); } return U; }
+D48 p9 int f(C *ctx, A at) { int x = 0; { const char *nm = JS_AtomToCString(ctx, at); if (nm) { if (x) JS_ThrowTypeError(ctx, "u %s", nm); JS_FreeCString(ctx, nm); } goto done; } done: return x; }
+D48 p10 int f(C *ctx, P *p, int n) { int i, has = 0; for (i = 0; i < n && !has; i++) { const char *name = JS_AtomToCString(ctx, p[i].atom); if (!name) has = -1; JS_FreeCString(ctx, name); has = 0; } return has; }
+D12 p13 V f(C *ctx, V this_val, V a, int n) { R *res = dyn_res_get(ctx, this_val, id); if (!res) return E; switch (n) { case 1: g(); dyn_res_hold(ctx, res); break; } JS_ToCString(ctx, a); return U; }
+D23 n18 void f(void *c, char *q, int k) { char *p = q; if (k == 3) q = js_realloc(c, q, 9); else if (k == 4) k = p[2]; g(q); }
+D23 n19 void f(char *p, int k) { char *q; if (k) q = realloc(p, 9); else p[0] = 1; }
+D23 n20 void f(char *p, int k) { char *q; if (k) { q = realloc(p, 9); } else { p[0] = 1; } }
+D23 p22 void f(char *p, int k) { char *q; if (k) q = realloc(p, 9); else g(); p[0] = 1; }
+D23 p23 void f(char *p, int k) { char *q; while (k--) { if (k & 1) q = realloc(p, 9); else p[0] = 1; } }
+D23 p24 void f(char *p, int k) { char *q; do if (k & 1) q = realloc(p, 9); else p[0] = 1; while (k--); }
+D23 p25 void f(void *c, char *q, int k) { char *p = q; for (; k; k--) { if (k == 3) q = js_realloc(c, q, 9); else if (k == 4) k = p[2]; } g(q); }
+D05 p14 void f(char *d, size_t cap) { size_t o = 0; if (o < cap) { o = strlen(d) + 100; o += snprintf(d + o, cap - o, "%s", g()); } }
+D05 p15 void f(char *d, size_t cap) { size_t o = 0; if (o < cap) { fill(&o); o += snprintf(d + o, cap - o, "%s", g()); } }
+D05 p16 void f(char *d, size_t cap) { size_t o = 0; if (o < cap) { o -= 4; o += snprintf(d + o, cap - o, "%s", g()); } }
+D23 p26 void f(char *p, int k) { char *q; again: if (k & 1) q = realloc(p, 9); else p[0] = 1; if (k--) goto again; }
+D23 n21 void f(char *p, int k) { char *q = 0; if (k & 1) q = realloc(p, 9); else p[0] = 1; if (!q) goto out; out: g(q); }
+D05 w1 @bench/a.c int snprintf(char *, unsigned long, const char *, ...);¶void f(char *b, unsigned n) { unsigned o = 0; o = o + snprintf(b + o, n - o, "x"); }
+D05 w2 @examples/a.c int snprintf(char *, unsigned long, const char *, ...);¶void f(char *b, unsigned n) { unsigned o = 0; o = o + snprintf(b + o, n - o, "x"); }
+D05 w3 @tools/a.c int snprintf(char *, unsigned long, const char *, ...);¶void f(char *b, unsigned n) { unsigned o = 0; o = o + snprintf(b + o, n - o, "x"); }
+D24 n90 int get(char **o);¶void f(void) { char *p = 0; get(&p); free(p); get(&p); free(p); }
+D24 p91 int get(char **o);¶void f(void) { char *p = 0; get(&p); free(p); free(p); }
+D24 n92 void f(int a, int fd) { close(fd); dup2(a, fd); close(fd); }
+D24 p93 void f(int a, int fd) { close(fd); dup2(fd, a); close(fd); }
+D27 n94 int g(int **ip);¶int f(void) { int x = 0, *ip = &x; return g(&ip); }
+D27 p95 int *gp;¶void f(void) { int x = 0; gp = &x; }
+D00 p1 int f(void) { return 0; }¶/* never closed¶char g(char *d, char *s) { return *strcpy(d, s); }
+D00 p2 void f(void) { g("never closed); }
+D00 p3 void f(void) { if (a) { g(); }
+D00 p4 void f(void) { g(); } }
+D00 p5 #if X¶void f(void) {¶#endif¶g(); }¶void h(void) { k(); ¶
+D00 p6 void f(void) { char c = '; }
+D00 p7 int a[] = { 1, 2,
+D00 n1 #if 0¶ don't do this¶#endif¶int f(void) { return 0; }
+D00 n2 #error don't build this¶int f(void) { return 0; }
+D00 n3 int f(void) { char *s = "a \¶b"; return *s; }
+D00 n4 #define OPEN {¶#define CLOSE }¶int f(void) { return 0; }
+D00 n5 // it's a comment /* not opened¶int f(void) { return '{' + '"' + sizeof("/*"); }
+D00 n6 extern "C" {¶int f(void) { return 0; }¶}
+D00 n7 #ifdef A¶int f(void) {¶#else¶int f(int x) {¶#endif¶return 0; }
+D00 n8 int f(void) { char *s = "a \␍¶b"; return *s; }␍
+D24 p94 void f(char *p) { free(p); free(p); }
+D24 p95 void f(char *p, int k) { free(p); if (k) { g(); } free(p); }
+D24 p96 void f(C *c, char *p) { js_free(c, p); js_free(c, p); }
+D24 p97 void f(DIR *d) { closedir(d); closedir(d); }
+D24 p98 void f(FILE *x) { pclose(x); pclose(x); }
+D24 p99 void f(void *m, int n) { munmap(m, n); munmap(m, n); }
+D24 p100 void f(char *p) { free(p); goto out; out: free(p); }
+D24 p101 void f(char *p, int e) { if (e) { free(p); } free(p); }
+D24 p102 void f(char *p, int n) { for (int i = 0; i < n; i++) free(p); }
+D24 p103 void f(char *p) { free((void *)p); free(p); }
+D24 p104 void f(char *p) { free(p), free(p); }
+D24 p105 void f(char **pp) { free(*pp); free(*pp); }
+D24 p106 #define XFREE(x) do { free(x); } while (0)¶void f(char *p) { XFREE(p); free(p); }
+D24 p107 static void drop(char *q) { free(q); }¶void f(char *p) { drop(p); free(p); }
+D24 p108 void f(char *p) { char *q = p; free(p); free(q); }
+D24 p109 void f(SSL *s) { SSL_free(s); SSL_free(s); }
+D24 p110 void f(C *c, const char *s) { JS_FreeCString(c, s); JS_FreeCString(c, s); }
+D24 p111 void f(S *s, int k) { switch (k) { case 1: free(s->p); case 2: free(s->p); break; } }
+D24 p112 void f(char *p, int n) { while (n--) { if (k) free(p); } }
+D24 p113 void f(char **a, int i) { free(a[i]); free(a[i]); }
+D24 p114 void f(S *s) { sqlite3_finalize(s->st); log_it(); sqlite3_finalize(s->st); }
+D24 n93 void f(char *p) { free(p); p = NULL; free(p); }
+D24 n94 void f(char *p, int a) { if (a) free(p); else free(p); }
+D24 n95 void f(char *p, int a) { if (a) { free(p); return; } free(p); }
+D24 n96 void f(char *p) { free(p); p = malloc(1); free(p); }
+D24 n97 void f(char *p, int k) { switch (k) { case 1: free(p); break; case 2: free(p); break; } }
+D24 n98 void f(char **a, int n) { for (int i = 0; i < n; i++) free(a[i]); }
+D24 n99 void f(S *s) { free(s->a); free(s->b); }
+D24 n100 void f(char *p) { free(p); get(&p); free(p); }
+D24 n101 void f(int n) { for (int i = 0; i < n; i++) { char *p = next(i); free(p); } }
+D24 n102 void f(char *p, int x) { if (x) free(p); if (!x) free(p); }
+D24 n103 void f(void) { char *p; while ((p = pop())) free(p); }
+D24 n104 void f(C *c, JSValue v) { JSValue w = JS_DupValue(c, v); JS_FreeValue(c, v); JS_FreeValue(c, w); }
+D24 n105 void f(N *h) { N *n; for (N *p = h; p; p = n) { n = p->next; free(p); } }
+D24 n106 void f(int fd, int o) { close(fd); dup2(o, fd); close(fd); }
+D24 n107 void f(S *s) { free(s->p); reload(s); free(s->p); }
+D24 n108 void f(S *s, int n) { for (int i = 0; i < n; i++) { free(s->v[i].name); } }
+D24 n109 void f(S *s) { while (s->head) { N *n = s->head; s->head = n->next; free(n); } }
+D24 n110 #define XFREE(x) do { free(x); (x) = NULL; } while (0)¶void f(char *p) { XFREE(p); XFREE(p); }
+D24 n111 void f(char *a, char *b) { free(a); a = b; free(a); }
+D24 n112 void f(char *p) { dyn_buf_free(&b); dyn_buf_free(&b); }
+D24 n113 void f(int *fds) { close(fds[0]); close(fds[1]); }
+D24 n114 void f(char *p, char *e) { if (p != e) free(p); free(e); }
+D24 n115 void f(char *p) { char *q = p; q = strdup(p); free(p); free(q); }
+D25 p4 void f(void) { static char buf[8]; free(buf); }
+D25 p5 struct S { int a; }; void f(void) { struct S s; free(&s); }
+D25 p6 void f(void) { free("lit"); }
+D25 p7 #define N 8¶void f(void) { char buf[N]; free(buf); }
+D25 p8 void f(void) { char buf[sizeof(long) * 2]; free(buf); }
+D25 p9 void f(void) { char buf[] = "abc"; free(buf); }
+D25 p10 void f(int n) { int a[n]; free(a); }
+D25 p11 void f(void) { char a[4], b[8]; use(a); free(b); }
+D25 p12 void f(void) { char buf[8]; free((void *)buf); }
+D25 p13 void f(void) { char buf[8]; free(&buf[0]); }
+D25 p14 void f(void) { char buf[8]; char *p = buf; free(p); }
+D25 p15 void f(void) { char *p = alloca(8); free(p); }
+D25 p16 void f(C *c) { char buf[8]; js_free(c, buf); }
+D25 p17 void f(void) { char buf[8]; char *p = realloc(buf, 16); use(p); }
+D25 p18 void f(void) { char t[2][8]; free(t[0]); }
+D25 p19 void f(void) { char *s = "lit"; free(s); }
+D25 p20 void f(int k) { char buf[8]; free(k ? buf : NULL); }
+D25 p21 void f(void) { char buf[8]; char *p; p = buf + 1; free(p); }
+D25 p22 void f(void) { T st; free(&st.field); }
+D25 p23 void f(int n) { char small[64]; char *p = small; if (n > 64) log_it(); free(p); }
+D25 n1 void f(void) { char *a[4]; a[0] = malloc(1); free(a[0]); }
+D25 n2 void f(void) { char *p = malloc(8); free(p); }
+D25 n3 void f(void) { char buf[8]; char *p = buf; p = malloc(1); free(p); }
+D25 n4 void f(S *p) { free(&p->m); }
+D25 n5 void f(char buf[8]) { free(buf); }
+D25 n6 void f(int i) { static char *list[4]; free(list[i]); }
+D25 n7 void f(int n) { char small[64]; char *p = small; if (n > 64) p = malloc(n); if (p != small) free(p); }
+D25 n8 void f(int n) { char tmp[64]; char *p = n > 64 ? malloc(n) : tmp; if (p != tmp) free(p); }
+D25 n9 void f(int n) { char tmp[64]; char *p = tmp; if (n > 64) p = malloc(n); if (p == tmp) return; free(p); }
+D25 n10 void f(S **pp) { S *s = *pp; free(s->name); free(s); }
+D25 n11 void f(void) { T *v = get(); free(&v[0]); }
+D25 n12 void f(char **argv) { char *tbl[] = { strdup("a") }; free(tbl[0]); }
+D25 n13 void f(int n) { char tmp[64]; char *p = tmp; if (n > 64) p = malloc(n); use(p); if (p && p != tmp) free(p); }
+D26 p4 void *f(void) { char buf[8]; return (void *)buf; }
+D26 p5 char *f(void) { char buf[8]; return (buf); }
+D26 p6 char *f(int k) { char buf[8]; return k ? buf : 0; }
+D26 p7 char *f(void) { char buf[8]; char *p = buf; return p; }
+D26 p8 char *f(int n) { char buf[8]; return &buf[0] + n; }
+D26 p9 int *f(void) { int x = 1; return &x; }
+D26 p10 T *f(void) { T s = {0}; return &s; }
+D26 p11 #define N 8¶char *f(void) { char buf[N]; return buf; }
+D26 p12 void *f(void) { return alloca(8); }
+D26 p13 R f(void) { char buf[8]; R r = { buf }; return r; }
+D26 p14 S *f(void) { return &(S){1}; }
+D26 p15 char *f(const char *s) { char buf[8]; return strcpy(buf, s); }
+D26 p16 int *f(void) { int x; int *p; p = &x; return p; }
+D26 p17 const void *f(void) { long x = 0; return (const void *)&x; }
+D26 p18 char *f(void) { char buf[8] = "x"; return buf + 1; }
+D26 p19 char *f(int k) { char b[8], c[8]; if (k) return b; return c; }
+D26 p20 R f(void) { char buf[8]; return (R){ .p = buf }; }
+D26 p21 static inline char *¶f(void)¶{¶    char buf[sizeof "abcd"];¶    return¶        buf;¶}
+D26 p22 char *f(int n) { char *p = alloca(n); p[0] = 0; return p; }
+D26 n5 int f(void) { char buf[8] = {0}; return buf[0]; }
+D26 n6 int *f(S *p) { return &p->x; }
+D26 n7 static S g; int *f(void) { return &g.a; }
+D26 n8 char *f(void) { char buf[8] = ""; char *p = buf; p = strdup(p); return p; }
+D26 n9 char *f(void) { char buf[8] = ""; return strdup(buf); }
+D26 n10 long f(const char *s) { char buf[8]; char *p = buf; copy(&p, s); return p - buf; }
+D26 n11 int f(void) { char buf[8]; use(buf); return sizeof(buf); }
+D26 n12 int *f(int a[]) { return a; }
+D26 n13 int *f(void) { int *a = malloc(16); return &a[1]; }
+D26 n14 char *f(int len) { char buf[8] = ""; return len ? strdup(buf) : NULL; }
+D26 n15 int f(void) { char buf[8]; char *end = fill(buf); return (int)(end - buf); }
+D26 n16 size_t f(void) { char buf[8] = ""; return strlen(buf); }
+D26 n17 char *f(S *s) { S v = *s; return v.name; }
+D26 n18 int f(void) { int a[2] = {1, 2}; return a[0] + a[1]; }
+D26 n19 char *f(void) { char buf[8] = ""; return intern(buf); }
+D26 n20 char *f(int k) { static const char t[][4] = {"a"}; return (char *)t[k]; }
+D26 n21 int f(void) { int x = 0; return x; }
+D26 n22 R f(void) { R r = {0}; r.n = 1; return r; }
+D26 n23 const char *f(int k) { const char *names[2] = {"a", "b"}; return names[k]; }
+D26 n24 char *f(int n) { char tmp[8]; char *p = tmp; if (n) p = malloc(n); if (p == tmp) return NULL; return p; }
+D27 p96 void f(S *s) { char buf[8]; buf[0] = 0; s->p = buf; }
+D27 p97 char *g;¶void f(void) { char buf[8]; g = buf; }
+D27 p98 void f(S *s) { char buf[8]; s->p = &buf[0]; }
+D27 p99 void f(S *s) { int x = 0; s->p = (char *)&x; }
+D27 p100 char *g;¶void f(void) { char buf[8]; g = buf + 1; }
+D27 p101 void f(char **out) { char buf[8]; *out = buf; }
+D27 p102 static S gs;¶void f(void) { char buf[8]; gs.p = buf; }
+D27 p103 int *g[4];¶void f(void) { int x = 0; g[0] = &x; }
+D27 p104 void f(S *s, int i) { int x = 0; s->arr[i] = &x; }
+D27 p105 int *g;¶void f(int k) { int x = 0; g = k ? &x : 0; }
+D27 p106 void f(S *s) { char buf[8]; char *p = buf; s->p = p; }
+D27 p107 void f(S *s) { char buf[8]; s->v = (V){ .p = buf }; }
+D27 p108 void f(N **pp) { N node; *pp = &node; }
+D27 p109 void f(N *q) { N node = {0}; q->next = &node; }
+D27 p110 void f(S *s) { s->p = alloca(8); }
+D27 p111 void f(S *s, int k) { char b[8]; if (k) s->p = b; }
+D27 n95 char *g;¶void f(void) { static char buf[8]; g = buf; }
+D27 n96 void f(void) { char buf[8]; S s; s.p = buf; use(&s); }
+D27 n97 void f(void) { char buf[8]; char *p; p = buf; use(p); }
+D27 n98 void f(S *s) { char buf[8]; s->p = buf; run(s); s->p = NULL; }
+D27 n99 void f(S *s) { char buf[8]; use(buf); s->len = sizeof buf; }
+D27 n100 void f(S *s) { char buf[8] = ""; s->c = buf[0]; }
+D27 n101 void f(S *s) { char buf[8] = ""; s->p = strdup(buf); }
+D27 n102 void f(S *s) { char buf[8]; char *p = fill(buf); s->n = p - buf; }
+D27 n103 void f(void) { char buf[8]; char *v[2]; v[0] = buf; use(v); }
+D27 n104 void f(char *p) { char b[4]; p = b; use(p); }
+D27 n105 void f(S *s) { char buf[8] = ""; s->n = strlen(buf); }
+D27 n106 void f(S *s) { int x = 3; s->v = x; }
+D27 n107 void f(S *s) { char *h = malloc(8); s->p = h; }
+D27 n108 void f(S *s) { char *names[2] = {0}; s->first = names[0]; }
+D27 n109 void f(S *s, const char *src) { s->p = src; }
+D27 n110 void f(void) { char buf[8]; S sv[2]; sv[1].p = buf; use(sv); }
+D27 n111 void f(S *s) { int x = 0; s->flag = !&x; }
+D27 n112 void f(S *s) { char buf[8]; s->ok = fill(buf); }
+D27 n113 void f(void) { char buf[8]; static __thread char *cur; char *p = buf; use(p); }
+D29 p8 int f(void) { FILE *x = fopen("a", "r"); return !x; }
+D29 p9 void f(void) { char *p = malloc(4); use(p); }
+D29 p10 void f(void) { int s = socket(1, 1, 0); use(s); }
+D29 p11 void f(const char *a) { DIR *d = opendir(a); use(d); }
+D29 p12 void f(const char *a) { char *p; if ((p = strdup(a)) == NULL) return; use(p); }
+D29 p13 void f(void) { void *p = aligned_alloc(16, 32); use(p); }
+D29 p14 void f(void) { void *p = reallocarray(NULL, 4, 4); use(p); }
+D29 p15 void f(C *c) { char *p = js_strdup(c, "a"); use(p); }
+D29 p16 void f(const char *a) { char *p = realpath(a, NULL); use(p); }
+D29 p17 void f(void) { FILE *x = tmpfile(); use(x); }
+D29 p18 void f(char *t) { int fd = mkstemp(t); use(fd); }
+D29 p19 void f(void) { void *p; if (posix_memalign(&p, 16, 32)) return; use(p); }
+D29 p20 void f(int v) { char *s; asprintf(&s, "%d", v); use(s); }
+D29 p21 void f(void) { void *m = mmap(0, 4, 1, 2, 3, 0); use(m); }
+D29 p22 void f(JSRuntime *rt) { char *p = js_malloc_rt(rt, 4); use(p); }
+D29 p23 void f(int fd) { int d = fcntl(fd, F_DUPFD, 0); use(d); }
+D29 n4 void f(void) { char *p = malloc(4); use(p); free(p); }
+D29 n5 char *f(void) { char *p = malloc(4); return p; }
+D29 n6 void f(S *s) { char *p = malloc(4); s->x = p; }
+D29 n7 void f(char **o) { char *p = malloc(4); *o = p; }
+D29 n8 void f(char **a, int i) { char *p = malloc(4); a[i] = p; }
+D29 n9 static char *g;¶void f(void) { char *p = malloc(4); g = p; }
+D29 n10 R f(void) { char *p = malloc(4); return (R){ p }; }
+D29 n11 void f(C *c) { char *p = js_malloc(c, 4); use(p); js_free(c, p); }
+D29 n12 void f(void) { FILE *x = fopen("a", "r"); if (x) fclose((FILE *)x); }
+D29 n13 char *f(int k) { char *p = malloc(4); return k ? p : NULL; }
+D29 n14 void f(void) { static char *c; if (!c) c = malloc(4); use(c); }
+D29 n15 static void done(FILE *x) { fclose(x); }¶void f(void) { FILE *x = fopen("a", "r"); done(x); }
+D29 n16 void f(void) { char *p = malloc(4); goto out; out: free(p); }
+D29 n17 void f(S *s) { char *p = malloc(4); S v = { .p = p }; *s = v; }
+D29 n18 void f(S *s, int i) { void *m = mmap(0, 4, 1, 2, 3, 0); s[i].map = m; }
+D30 p4 void f(int *a, int n) { for (int i = 0; i <= n; ++i) a[i] = 0; }
+D30 p5 void f(int *a, int n) { for (int i = 0; i <= n; i++) *(a + i) = 0; }
+D30 p6 void f(int *a, int n) { int i = 0; do { a[i] = 0; } while (++i <= n); }
+D30 p7 void f(int *a, int n) { int i = 0; for (; i <= n; i++) a[i] = 0; }
+D30 p8 void f(int *a, int n) { int i = 0; again: a[i] = 0; if (++i <= n) goto again; }
+D30 p9 void f(int *a, int n) { for (int i = 0; n >= i; i++) a[i] = 0; }
+D30 p10 void f(S *s) { for (int i = 0; i <= s->len; i++) s->d[i] = 0; }
+D30 p11 void f(void) { int a[4]; for (size_t i = 0; i <= sizeof a / sizeof a[0]; i++) a[i] = 0; }
+D30 p12 void f(void) { int a[4]; for (int i = 0; i <= countof(a); i++) a[i] = 0; }
+D30 p13 void f(int *a, int n) { for (int i = n; i > -1; i--) a[i] = 0; }
+D30 p14 void f(int *a, int n) { for (int i = 0; i <= n; i += 2) a[i] = 0; }
+D30 p15 void f(int *a, int n) { int i = 0; while (n >= i) a[i++] = 0; }
+D30 p16 void f(int *a, int n) { for (int i = 0; i < n + 1; i++) a[i] = 0; }
+D30 p17 void f(V *v, int n) { for (int i = 0; i <= n; i++) if (v->data[i]) hit(); }
+D30 p18 void f(int *a, int n) { int i, j; for (i = 0, j = 0; i <= n; i++) a[i] = j; }
+D30 p19 void f(int *a, int len) { for (unsigned long long i = 0u;¶    i <= len;¶    i++)¶  { a[i] = 0; } }
+D30 p20 void f(char *a, int n) { int i; for (i = 0; i <= n; i++) { switch (k) { case 1: a[i] = 1; } } }
+D30 n6 void f(int *a, int n) { for (int i = 0; i < n; i++) a[i] = 0; }
+D30 n7 void f(int *a, int n) { for (int i = 0; i <= n - 1; i++) a[i] = 0; }
+D30 n8 void f(int n) { int a[n + 1]; for (int i = 0; i <= n; i++) a[i] = 0; use(a); }
+D30 n9 void f(void) { int a[MAX_IDX + 1]; for (int i = 0; i <= MAX_IDX; i++) a[i] = 0; use(a); }
+D30 n10 void f(int *a, int n) { for (int i = n - 1; i >= 0; i--) a[i] = 0; }
+D30 n11 void f(int *a, int n) { for (int i = 0; i <= n; i++) { if (i == n) break; a[i] = 0; } }
+D30 n12 int f(int n) { int s = 0; for (int i = 0; i <= n; i++) s += i; return s; }
+D30 n13 void f(int *t, S *s) { for (int i = 0; i <= s->mask; i++) t[i] = 0; }
+D30 n14 void f(int *a, int n) { int i = 0; do { a[i] = 0; } while (++i < n); }
+D30 n15 void f(char *d, const char *s) { for (size_t i = 0; i <= strlen(s); i++) d[i] = s[i]; }
+D30 n16 void f(int n) { int *off = malloc((n + 1) * sizeof *off); for (int i = 0; i <= n; i++) off[i] = 0; free(off); }
+D30 n17 void f(int *a, int n) { for (int i = 0; i < n + 1; i++) total += i; }
+D30 n18 void f(char *s, int n) { for (int i = 0; i <= n; i++) { if (i < n) s[i] = 'a'; } }
+D30 n19 void f(int *a, int n) { int i = 1; while (i <= n) { a[i - 1] = 0; i++; } }
+D30 n20 void f(int *a, int n) { for (int i = 1; i <= n; i++) a[i - 1] = 0; }
+D31 p3 void f(char *b) { strcpy(b, b + 2); }
+D31 p4 void f(char *b, int i) { memcpy(&b[i], &b[i + 1], 8); }
+D31 p5 void f(char *b, int n) { memcpy(b + 1, b, n); }
+D31 p6 void f(int *b, int n) { memcpy((char *)b, b + 2, n); }
+D31 p7 void f(void *a, int n) { memcpy((char *)a + 1, (char *)a, n); }
+D31 p8 void f(S *s, int k) { memcpy(s->buf, s->buf + k, s->len - k); }
+D31 p9 void f(S *p, int n) { memcpy(p->data + p->len, p->data, n); }
+D31 p10 void f(char *b) { strcat(b, b); }
+D31 p11 void f(char *b) { strncat(b, b + 1, 3); }
+D31 p12 void f(char *b, int n) { snprintf(b, n, "%s!", b); }
+D31 p13 void f(char *b, int n) { char *d = b + 4; memcpy(d, b, n); }
+D31 p14 void f(char *b) { __builtin_memcpy(b + 1, b, 4); }
+D31 p15 void f(char **a, int i, int n) { memcpy(a[i], a[i] + 1, n); }
+D31 p16 void f(char *base, int off, int len) { memcpy((void *)(base + off), base, len); }
+D31 p17 void f(wchar_t *w) { wmemcpy(w + 1, w, 4); }
+D31 p18 void f(char *b) { sprintf(b, "%s%s", b, "x"); }
+D31 p19 void f(S *s, int n) { memcpy((uint8_t *)s->v + 2, (const uint8_t *)s->v, n); }
+D31 p20 void f(struct x *b, int n) { memcpy((struct x *)b + 1, b, n); }
+D31 n1 void f(void *a, void *b, int n) { memcpy((char *)a, (char *)b, n); }
+D31 n2 void f(S *s, int n) { memcpy(s->a, s->b, n); }
+D31 n3 void f(char *b, int n) { memcpy(b, b + n, n); }
+D31 n4 void f(char *b, int n) { memmove(b + 1, b, n); }
+D31 n5 void f(char *d, const char *s, int n) { memcpy(d, s, n); }
+D31 n6 void f(S *x, S *y, int n) { memcpy(x->d, y->d, n); }
+D31 n7 void f(char *b, const char *c, int n) { snprintf(b, n, "%s", c); }
+D31 n8 void f(S a, S b) { memcpy(&a.x, &b.x, 4); }
+D31 n9 void f(char *d, const char *s) { strcpy(d, s); }
+D31 n10 void f(char *b, int n) { snprintf(b, n, "%zu", sizeof b); }
+D31 n11 void f(char *b, char *o, int n) { char *d = o + 4; memcpy(d, b, n); }
+D31 n12 void f(char *b, int n) { int len = snprintf(b, n, "x"); snprintf(b + len, n - len, "%d", b[0]); }
+D31 n13 void f(char *d, const void *a, const void *b, int n) { memcpy(d, (const void *)b, n); }
+D31 n14 void f(char *b, int n) { char *d = malloc(n); memcpy(d, b, n); use(d); }
+D24 n116 void f(B *b) { char *old = b->p; if (grow(&b)) return; free(old); free(b->p); }
+D24 n117 void f(void) { FILE *f = g(); FEAT(1, 2)¶    if (x) {¶        fclose(f);¶        goto out;¶    }¶    fclose(f); out: done(); }
+D24 n118 #define BAIL(m) do { throw(m); goto out; } while (0)¶void f(char *p) { if (x) { free(p); BAIL("x"); } free(p); out: done(); }
+D24 n119 void f(S *s) { x_state_free(s->a); free(s->a); }
+D24 n120 void f(P *p) { check(next_free(p), next_free(p)); }
+D24 n121 void f(L *u) { while (u->live) conn_destroy(u->live); }
+D24 p115 void f(char *p) { x_free(p); x_free(p); }
+D24 n122 void f(void) { int sv[2]; mk(sv); close(sv[1]); mk(sv); close(sv[1]); }
+D25 n14 void f(int big) { char s[8]; char *num = s; BOOL heap = FALSE; if (big) { num = malloc(big); heap = TRUE; } use(num); if (heap) js_free(c, num); }
+D25 n15 void f(int k) { U stub[2], *keys; keys = stub; if (k) { keys = malloc(k); } if (k) free(keys); }
+D25 n16 void f(int n) { char s[8], *buf = s; if (n > 8) buf = malloc(n); use(buf); if (unlikely(buf != s)) free(buf); }
+D25 n17 void f(int n) { T s[8], *v = s; if (n) v = v == s ? malloc(n) : realloc(v, n); use(v); }
+D25 n18 void f(int n) { { char buf[8]; use(buf); } { char *buf = malloc(n); free(buf); } }
+D25 n19 void f(int n) { int rc, owns = 0; T s[4], *tab = s; if (n == -2) { tab = malloc(n); owns = 2; } if (owns == 2) free(tab); }
+D25 p24 void f(int big) { char s[8]; char *num = s; BOOL heap = FALSE; if (big) { num = malloc(big); heap = TRUE; } if (!heap) js_free(c, num); }
+D25 p25 void f(int n) { char s[8], *buf = s; if (n > 8) buf = malloc(n); if (buf == s) free(buf); }
+D25 p26 void f(int n) { char s[8], *buf = s + 1; if (buf != s) free(buf); }
+D30 n21 static int m[U];¶void f(void) { for (int j = 0, i = 0; i <= U / 2; i++) j += m[i]; }
+D30 p21 void f(int *m, int n) { for (int i = 0; i <= n / 2; i++) m[i] = 0; }
+D31 n15 void f(int k, int n) { char *prev = NULL, *path = NULL; fill(&prev, &path); memcpy(prev, path, n); }
+D00 p8 int ok(void) { return 0; }¶const char *x = "abc;¶int ok2(void) { return 1; }
+D29 p24 void f(void) { S s; s.p = malloc(4); use(s.p); }
+D29 n19 void f(void) { S s; s.p = malloc(4); use(s.p); free(s.p); }
+D29 n20 void f(void) { S s; s.p = malloc(4); cleanup(&s); }
+D29 n21 R f(void) { R r; r.p = malloc(4); return r; }
+D29 n22 void f(S *o) { S s; s.p = malloc(4); *o = s; }
+D29 n23 void f(void) { S s = {0}; s.p = malloc(4); keep(s); }
+D01 p2 int f(void) { return 0O17; }
+D01 p3 #define MODE 0o755¶int f(void) { return MODE; }
+D01 p4 int a[] = { 0o1, 2 };
+D01 p5 unsigned long f(void) { return 0o7ULL; }
+D01 p6 int f(int m) { return m&0o7; }
+D01 p7 int f(void) { return -0o1; }
+D01 p8 int f(void) { return 0o1'000; }
+D01 p9 int f(void) {¶  return 1 +¶    0o2; }
+D01 n1 const char *s = "0o17";
+D01 n2 // mode 0o17¶int x;
+D01 n3 int x /* 0o17 */;
+D01 n4 int f(int x0o1) { return x0o1 + v0o; }
+D01 n5 int f(void) { return 017; }
+D01 n6 int f(void) { char c = 'o'; return 0x0f + 0 + c; }
+D02 p6 void f(char *d, const char *s) { strcat(d, s); }
+D02 p7 void f(char *d, const char *s) { (strcpy)(d, s); }
+D02 p8 void f(char *d, const char *s) { __builtin_strcpy(d, s); }
+D02 p9 #define CPY(d, s) strcpy(d, s)¶void f(char *d, const char *s) { CPY(d, s); }
+D02 p10 void f(char *d, const char *s) { char *(*fp)(char *, const char *) = strcpy; fp(d, s); }
+D02 p11 void f(char *d, const char *s) { std::strcpy(d, s); }
+D02 p12 void f(char *d) { tmpnam(d); }
+D02 p13 void f(char *d) { char *x = mktemp(d); use(x); }
+D02 p14 void f(char *d, int v) { __builtin_sprintf(d, "%d", v); }
+D02 p15 void f(wchar_t *d, const wchar_t *s) { wcpcpy(d, s); }
+D02 p16 void f(char *d) { alloca_gets: gets(d); }
+D02 p17 void f(char *d, const char *s, int k) { k ? strcpy(d, s) : 0; }
+D02 n2 void f(char *d, const char *s) { strlcpy(d, s, 8); }
+D02 n3 void f(char *d, int v) { snprintf(d, 8, "%d", v); }
+D02 n4 void f(S *s) { s->gets(s); }
+D02 n5 void f(O o, char *d) { o.strcpy(d); }
+D02 n6 const char *s = "strcpy(a,b)"; /* sprintf(x) */
+D02 n7 void my_strcpy(char *d); void f(char *d) { my_strcpy(d); }
+D02 n8 char *strcpy(char *, const char *);
+D02 n9 extern int sprintf(char *restrict s, const char *restrict f, ...);
+D02 n10 void f(char *d) { fgets(d, 8, stdin); }
+D02 i1 void f(char *d, const char *s) { strcat(d, s); }
+D03 p4 void f(S *s, unsigned n) { s->v = realloc(s->v, n); }
+D03 p5 void f(char **p, unsigned n) { *p = realloc(*p, n); }
+D03 p6 void f(char *a[], int i, unsigned n) { a[i] = (char *)realloc(a[i], n); }
+D03 p7 void f(unsigned n) { static char *g; g = realloc(g, n); }
+D03 p8 void f(S *s, unsigned n) { s->v = reallocarray(s->v, n, 4); }
+D03 p9 void f(C *c, S *s, unsigned n) { s->v = js_realloc(c, s->v, n); }
+D03 p10 void f(S *s, unsigned n) { (s->v) = realloc(s->v, n); }
+D03 p11 void f(S *s, unsigned n) { s->v = (void *)realloc((void *)s->v, n); }
+D03 p12 void f(S *s, unsigned n) { s->v = s->v ? realloc(s->v, n) : malloc(n); }
+D03 p13 #define GROW(p, n) p = realloc(p, n)¶void f(S *s, unsigned n) { GROW(s->v, n); }
+D03 p14 void f(S *s, unsigned n) { s->v = __builtin_realloc(s->v, n); }
+D03 p15 void f(S *s, unsigned n) { s->u.items[s->k].v =¶    realloc(s->u.items[s->k].v,¶        n * 2); }
+D03 p16 void f(JSRuntime *rt, S *s, unsigned n) { s->v = js_realloc_rt(rt, s->v, n); }
+D03 p17 void f(S *s, unsigned n) { s->p = s->q = realloc(s->q, n); }
+D03 n2 void f(char *b, unsigned n) { if (n) b = realloc(b, n); use(b); }
+D03 n3 void f(S *s, unsigned n) { void *t = realloc(s->v, n); if (t) s->v = t; }
+D03 n4 void f(S *s, unsigned n) { s->w = realloc(s->v, n); }
+D03 n5 void *f(void *p, unsigned n) { p = realloc(p, n); return p; }
+D03 n6 void f(char *b, unsigned n) { char *nb = realloc(b, n); use(nb); }
+D03 n7 void f(S *s, unsigned n) { s->v = reallocf(s->v, n); }
+D03 n8 void f(S *s, unsigned n) { s->v = xrealloc(s->v, n); }
+D03 n9 void f(S *s, unsigned n) { s->v = realloc(s->v, n); if (!s->v) abort(); }
+D03 n10 void f(S *s, unsigned n) { s->v = my_obj.realloc(s->v, n); }
+D03 n11 void f(S *s, unsigned n) { char *p = s->v; s->v = realloc(s->v, n); if (!s->v) { s->v = p; return; } }
+D04 p9 void f(C *c, long long *o, V v) { JS_ToInt64(c, o, v); }
+D04 p10 void f(C *c, V v) { int x; (void)JS_ToInt32(c, &x, v); g(x); }
+D04 p11 void f(C *c, V v, int k) { int x = 0; if (k) JS_ToInt32(c, &x, v); g(x); }
+D04 p12 void f(C *c, V v) { int x; JS_ToInt32(c, &x, v), g(x); }
+D04 p13 void f(C *c, V v, int k) { int x; k ? JS_ToInt32(c, &x, v) : 0; g(x); }
+D04 p14 void f(C *c, V v, int k) { int x; if (k && (JS_ToInt32(c, &x, v), 1)) g(x); }
+D04 p15 #define NUM(x) JS_ToInt32(c, &x, v)¶void f(C *c, V v) { int x; NUM(x); g(x); }
+D04 p16 void f(C *c, V v, int k) { int x; for (k = 0; k < 3; JS_ToInt32(c, &x, v)) k++; g(x); }
+D04 p17 void f(C *c, V v) { int x, y; (JS_ToInt32(c, &x, v)); g(x); }
+D04 p18 void f(C *c, V v) { dyn_path_borrow(c, v); }
+D04 p19 void f(C *c, V v) { double d; label: JS_ToFloat64(c, &d, v); g(d); }
+D04 p20 void f(C *c, V v) { int x; g(x), JS_ToInt32(c, &x, v); }
+D04 p21 void f(C *c, V v) { int x;¶ JS_ToInt32(c,¶  &x,¶  v)¶  ; g(x); }
+D04 p22 void f(C *c, V v) { int x; (void)(JS_ToInt32(c, &x, v)); g(x); }
+D04 p23 void f(C *c, V v) { int x, r; r = (JS_ToInt32(c, &x, v), 0); g(r + x); }
+D04 n5 int f(C *c, V v) { int x; if (JS_ToInt32(c, &x, v)) return -1; return x; }
+D04 n6 int f(C *c, V v) { int x, r; r = JS_ToInt32(c, &x, v); return r; }
+D04 n7 int f(C *c, int *x, V v) { return JS_ToInt32(c, x, v); }
+D04 n8 void f(C *c, V v) { V s = JS_ToString(c, v); JS_FreeValue(c, s); }
+D04 n9 int f(C *c, V v) { int x; return JS_ToInt32(c, &x, v) ? -1 : x; }
+D04 n10 int f(C *c, V v) { int x; g(JS_ToInt32(c, &x, v)); return x; }
+D04 n11 int f(C *c, V v) { int x; while (JS_ToInt32(c, &x, v) < 0) break; return x; }
+D04 n12 int f(C *c, V v, int k) { int x; if (k || JS_ToInt32(c, &x, v)) return 1; return x; }
+D04 n13 void f(C *c, V v) { int x = JS_ToBool(c, v); g(x); }
+D04 p98 void f(C *c, V v) { JS_ToBool(c, v); }
+D04 n15 int f(C *c, V v) { int x; int bad = JS_ToInt32(c, &x, v); return bad; }
+D04 n16 int f(C *c, V v) { int x; bad |= JS_ToInt32(c, &x, v); return bad; }
+D08 p2 int f(S *s) { return strlen(s->n) + strlen(s->n); }
+D08 p3 int f(const char *s, char *d) { memcpy(d, s, strlen(s)); return strlen(s); }
+D08 p4 int f(const char *a) { return __builtin_strlen(a) + strlen(a); }
+D08 p5 int f(S *s) { return strlen(s->a[0].n) + strlen(s->a[0].n); }
+D08 p6 int f(const char **v, int i) { return strlen(v[i]) + strlen(v[i]); }
+D08 p7 int f(const char *s) { return strlen( s ) + strlen(s); }
+D08 p8 int f(const char *s) { return strlen((const char *)s) + strlen((char *)s); }
+D08 p9 #define N strlen(s)¶int f(const char *s) { return strlen(s) + strlen(s) + N; }
+D08 p10 int f(const char *s) { int n = 0; if (strlen(s) > 2) n = (int)strlen(s); return n; }
+D08 p11 int f(S a) { return strlen(a.p) + strlen(a . p); }
+D08 p12 int f(const char **p) { return strlen(*p) + strlen(*p); }
+D08 n3 int f(const char **v) { return strlen(v[0]) + strlen(v[1]); }
+D08 n4 int f(const char *s) { int a = strlen(s); s = next(s); return a + strlen(s); }
+D08 n5 int f(const char *s, int k) { if (k) return strlen(s); else return strlen(s) + 1; }
+D08 n6 int f(const char *s) { int a = strlen(s); fill(s); return a; }
+D08 n7 int f(char *s) { int a = strlen(s); s[0] = 0; return a + strlen(s); }
+D08 n8 int f(char *d) { int n = strlen(d); strcat(d, "x"); return n + strlen(d); }
+D08 n9 int f(const char *s) { return strlen(s); }¶int g(const char *s) { return strlen(s); }
+D08 n10 int f(S *s) { return strlen(s->a) + strlen(s->b); }
+D09 p3 void f(void) { char k[32]; use(k); memset(k, 0, sizeof k); }
+D09 p4 void f(char *k) { memset(k, 0, 32); free(k); }
+D09 p5 void f(S *s) { memset(s->key, 0, 32); free(s); }
+D09 p6 void f(void) { S s; use(&s); memset(&s, 0, sizeof s); }
+D09 p7 void f(void) { char k[32]; use(k); __builtin_memset(k, 0, 32); }
+D09 p8 void f(void) { char k[32]; use(k); bzero(k, 32); }
+D09 p9 void f(C *c, char *k) { memset(k, 0, 32); js_free(c, k); }
+D09 p10 void f(char *k) { memset((void *)k, 0, 32); free((void *)k); }
+D09 p11 #define WIPE(p) memset(p, 0, 32)¶void f(void) { char k[32]; use(k); WIPE(k); }
+D09 p12 void f(void) { char k[32]; use(k); memset(&k[0], 0, 32); return; }
+D09 p13 void f(void) { char k[32]; use(k); memset(k, 0, 32); return; use2(); }
+D09 p14 void f(S *s) { memset(s, 0, sizeof *s); free(s); }
+D09 n1 void f(void) { char k[32]; memset(k, 0, 32); use(k); }
+D09 n2 void f(char *k) { memset(k, 0, 32); }
+D09 n3 void f(S *s) { memset(s->key, 0, 32); }
+D09 n4 void f(void) { char k[32]; use(k); explicit_bzero(k, 32); }
+D09 n5 void f(void) { static char k[32]; memset(k, 0, 32); }
+D09 n6 char k[32];¶void f(void) { memset(k, 0, 32); }
+D09 n7 char *f(void) { char *k = malloc(32); memset(k, 0, 32); return k; }
+D09 n8 void f(char **o) { char *k = malloc(32); memset(k, 0, 32); *o = k; }
+D09 n9 void f(void) { char k[32]; for (int i = 0; i < 3; i++) { use(k); memset(k, 0, 32); } }
+D09 n10 void f(S *o) { char k[32]; memset(k, 0, 32); o->p = dup(k); }
+D09 n11 void f(void) { char k[32]; use(k); memset(k, 0, 32); asm volatile("" : : "r"(k) : "memory"); }
+D10 p3 void f(int *v) { memcpy(v, v + 4, sizeof(v)); }
+D10 p4 void f(char *d) { memset(d, 0, sizeof d); }
+D10 p5 void f(S *s) { memset(s, 0, sizeof(s)); }
+D10 p6 void f(char *d, const char *s) { snprintf(d, sizeof(d), "%s", s); }
+D10 p7 void f(char *d, const char *s) { strncpy(d, s, sizeof(d) - 1); }
+D10 p8 void f(const char *d, char *o) { memcmp(o, d, sizeof(d)); }
+D10 p9 void f(char *d, FILE *x) { fgets(d, sizeof(d), x); }
+D10 p10 void f(char *d, FILE *x) { fread(d, 1, sizeof d, x); }
+D10 p11 unsigned f(char *a) { return sizeof(a) / sizeof(a[0]); }
+D10 p12 void f(int a[], int b) { for (int i = 0; i < sizeof(a) / sizeof(*a); i++) a[i] = b; }
+D10 p13 void f(int fd, char *d) { read(fd, d, sizeof(d)); }
+D10 p14 #define Z(p) memset(p, 0, sizeof(p))¶void f(char *d) { char *e = d; memset(e, 0, sizeof(e)); }
+D10 p15 void f(char (*cb)(void), char *d) { memset(d, 0, sizeof(d)); }
+D10 n2 void f(int *v) { memcpy(v, v + 4, sizeof(*v)); }
+D10 n3 unsigned f(char *a) { return sizeof(a[0]); }
+D10 n4 void f(S *s) { memset(s, 0, sizeof *s); }
+D10 n5 void f(void) { char d[8]; memset(d, 0, sizeof d); use(d); }
+D10 n6 void f(int v) { memcpy(g, &v, sizeof(v)); }
+D10 n7 void f(S v) { memcpy(g, &v, sizeof(v)); }
+D10 n8 void f(char *p) { memcpy(g, &p, sizeof(p)); }
+D10 n9 unsigned f(void *p) { return sizeof(p); }
+D10 n10 void f(void **v) { memcpy(g, v, 4 * sizeof(v)); }
+D10 n11 void f(char *a) { memset(g, 0, sizeof(a->x)); }
+D10 n12 void f(char (*a)[8]) { memset(a, 0, sizeof(*a)); }
+D03 p18 void f(S *s, int k) { if (k == 1) s->v = 0; else if (k == 3) s->v = realloc(s->v, 290); }
+D03 n12 void f(S *s) { char *str = s->str; use(str); str = realloc(str, 8); if (str == NULL) str = s->str; s->str = str; }
+D03 p19 void f(S *s) { char *str = other(); str = realloc(str, 8); if (str == NULL) str = s->str; s->str = str; }
+D03 p20 void f(S *s, int k) { switch (k) { case 1: s->v = realloc(s->v, 2); break; } }
+D04 n17 int f(C *c, V sz) { double d = 0; if (!JS_IsNumber(sz) || (JS_ToFloat64(c, &d, sz), d < 0)) return -1; return d; }
+D04 n18 int f(C *c, V sz) { double d = 0; if (JS_IsNumber(sz) && (JS_ToFloat64(c, &d, sz), d < 0)) return -1; return d; }
+D04 p24 int f(C *c, V sz) { double d = 0; if (JS_IsNumber(sz) || (JS_ToFloat64(c, &d, sz), d < 0)) return -1; return d; }
+D04 p25 int f(C *c, V sz, V w) { double d = 0; if (!JS_IsNumber(w) || (JS_ToFloat64(c, &d, sz), d < 0)) return -1; return d; }
+D04 n19 int f(C *c, V v) { int x = 0; g(JS_ToInt32(c, &x, v), x); return x; }
+D09 p15:crypto-x.c void final(S *s) { use(s); memset(s, 0, sizeof *s); }
+D09 n12:crypto-x.c void start(S *s) { memset(s, 0, sizeof *s); use(s); }
+D21 p16 void *f(size_t n, size_t w) { return aligned_alloc(16, n * w); }
+D21 p17 void *f(size_t n, size_t w) { void *p; if (posix_memalign(&p, 16, n * w)) return 0; return p; }
+D21 p18 void *f(size_t n, size_t w) { return alloca(n * w); }
+D21 p19 void *f(void *p, size_t n, size_t w) { return reallocf(p, n * w); }
+D21 p20 void *f(C *c, size_t n) { return js_mallocz_rt(c, n * sizeof(int) * n); }
+D21 p21 void *f(size_t n, size_t w) { return malloc(w * n + 16); }
+D21 n14 void *f(size_t n) { return malloc((n + 1) * sizeof(char *)); }
+D21 p22 void *f(size_t n, size_t w) { size_t bytes; bytes = n; bytes *= w; return malloc(bytes); }
+D21 p23 #define ALLOC2(a, b) malloc((a) * (b))¶int *f(size_t n, size_t w) { return ALLOC2(n, w); }
+D21 p24 void *f(size_t n, size_t w) { return n ? malloc(n * w) : 0; }
+D21 p25 static size_t bytes(size_t n, size_t w) { return n * w; }¶void *f(size_t n, size_t w) { return malloc(bytes(n, w)); }
+D21 p26 void *f(S *s) { return malloc(s->n * s->w); }
+D21 p27 void *f(size_t n, size_t w) { return __builtin_malloc(n * w); }
+D21 n15 void *f(size_t n) { return reallocarray(0, n, sizeof(int)); }
+D21 n16 void *f(void) { return malloc(64 * sizeof(int)); }
+D21 n17 void *f(size_t n, size_t w) { if (w && n > SIZE_MAX / w) return 0; return malloc(n * w); }
+D21 n18 void *f(size_t n, size_t w) { size_t b; if (__builtin_mul_overflow(n, w, &b)) return 0; return malloc(b); }
+D21 n19 void *f(size_t n) { return calloc(n, sizeof(int)); }
+D21 n20 void *f(size_t n) { if (n > 1000) return 0; return malloc(n * 8); }
+D21 n21 void *f(int v) { return malloc(sizeof(S) + v); }
+D21 n22 void *f(size_t n) { return malloc(dyn_sat_mul(n, 8)); }
+D21 n23 void *f(uint8_t n) { return malloc(n * 8); }
+D21 p28 void *f(size_t n) { assert(n <= MAX_N); return malloc(n * 4); }
+D21 p29 void *f(S *s, size_t n, size_t w) { return s->mf.js_malloc(&s->st, n * w); }
+D21 n24 void *f(void *p, size_t need) { size_t nc = 16; while (nc < need) nc *= 2; return realloc(p, nc); }
+D21 n25 void *f(void *p, size_t old, size_t need) { size_t nc = old; while (nc < need) nc *= 2; return realloc(p, nc); }
+D21 n26 void *f(size_t lines) { S **h; return malloc(lines * sizeof **h); }
+D30 n22 void f(int *a, int hiwater) { int i = 0; while (i <= hiwater) a[i++] = 0; }
+D24 p116 #define CHK(c) do { if (!(c)) goto out; } while (0)¶void f(char *p, int k) { free(p); CHK(k); free(p); out: ; }
+D24 p117 #define CHKR(c) if (!(c)) return¶void f(char *p, int k) { free(p); CHKR(k); free(p); }
+D24 n123 #define DONE(v) return (v)¶int f(char *p, int k) { if (k) { free(p); DONE(1); } free(p); return 0; }
+D24 n124 #define W(x)                \¶    do {                    \¶        use(x);             \¶        return 0;           \¶    } while (0)¶int f(char *p, int k) { if (k) { free(p); W(1); } free(p); return 0; }
+D09 p16:oauth2-internal.h static void wipe(char *p, int n) { memset(p, 0, n); }
+D08 n90 int f(const char *s, int a) { if (a) { return g(s, strlen(s)); } return h(strlen(s)); }
+D08 n91 int f(const char *s, int a) { if (a) return g(s, strlen(s)); return h(strlen(s)); }
+D08 n92 int f(const char *s, int a) { switch (a) { case 1: return (int)strlen(s); } return h(strlen(s)); }
+D08 p90 int f(const char *s) { return strlen(s) + strlen(s); }
+D08 p91 int f(const char *s, int a) { int n = strlen(s); if (a) return n; return h(strlen(s)); }
+D08 p92 int f(const char *s) { g(strlen(s)); return h(strlen(s)); }
+D08 p93 int f(const char *s, int a) { int returned = g(strlen(s)); return returned + h(strlen(s)); }
+D08 n93 int f(const char *s, int a) { int x; if (a) { x = g(strlen(s)); } else { x = h(strlen(s)); } return x; }
+D08 n94 int f(const char *s, int a) { int x; if (a) x = g(strlen(s)); else x = h(strlen(s)); return x; }
+D29 n40 void f(JSContext *ctx, JSValue o) { T *it = js_malloc(ctx, 8); it->a = it->b; JS_SetOpaque(o, it); }
+D29 n41 void f(JSContext *ctx, JSValue o) { T *it = js_malloc(ctx, 8); JS_SetOpaque(o, (void *)(it)); }
+D29 n42 void f(R *rt) { E *e = js_malloc_rt(rt, 8); list_add_tail(&e->link, &rt->jobs); }
+D29 n43 void f(R *rt) { E *e = malloc(8); list_add(&(e)->u.link, &rt->jobs); }
+D29 n44 int f(const char *s, char **out) { *out = strdup(s); return *out ? 0 : -1; }
+D29 n45 int f(const char *s, char **out, int a) { if (a) *out = strdup(s); else *out = NULL; return 0; }
+D29 n46 int f(unsigned char *a, size_t n) { void *q = mmap(a, n, PROT_NONE, MAP_PRIVATE | MAP_FIXED, -1, 0); return q == MAP_FAILED; }
+D29 n47 int f(unsigned char *a, size_t n) { void *q = mmap(a + 4096, n, 0, MAP_FIXED | MAP_ANONYMOUS, -1, 0); return q == MAP_FAILED; }
+D29 n48 static void drop(JSContext *ctx, E *e, int n) { int i; for (i = 0; i < n; i++) g(i); js_free(ctx, e); }¶void f(JSContext *ctx) { E *ne = js_mallocz(ctx, 8); g(1); drop(ctx, ne, 1); }
+D29 n49 static void drop(R *rt, E *e) { js_free_rt(rt, e); }¶void f(R *rt) { E *ne = js_malloc_rt(rt, 8); drop(rt, ne); }
+D29 p40 void f(JSContext *ctx, JSValue o) { T *it = js_malloc(ctx, 8); it->buf_len = it->cap = 0; g(o); }
+D29 p41 void f(JSContext *ctx, JSValue o) { T *it = js_malloc(ctx, 8); JS_SetOpaque(o, other); g(it->a); }
+D29 p42 void f(JSContext *ctx, T *t) { T *it = js_malloc(ctx, 8); JS_SetOpaque(it->obj, t); }
+D29 p43 void f(R *rt) { E *e = malloc(8); init_list_head(&e->link); }
+D29 p44 void f(R *rt) { E *e = malloc(8); list_add_tail(&rt->link, &e->head); }
+D29 p45 void f(R *rt) { E *e = malloc(8); memset(&e->link, 0, 4); }
+D29 p46 int f(const char *s) { char *loc, **out = &loc; *out = strdup(s); return 0; }
+D29 p47 int f(const char *s, char **out) { char *loc; out = &loc; *out = strdup(s); return 0; }
+D29 p48 int f(const char *s, int out) { out = strlen(strdup(s)); char *p = strdup(s); return out; }
+D29 p49 int f(unsigned char *a, size_t n) { void *q = mmap(a, n, PROT_READ, MAP_PRIVATE, -1, 0); return q == MAP_FAILED; }
+D29 p50 int f(size_t n) { void *q = mmap(NULL, n, PROT_READ, MAP_PRIVATE | MAP_FIXED, -1, 0); return q == MAP_FAILED; }
+D29 p51 int f(unsigned char *a, size_t n) { void *q = mmap(a, n, PROT_READ, MAP_PRIVATE | MAP_FIXED_NOREPLACE, -1, 0); return q == MAP_FAILED; }
+D29 p52 int f(size_t n, unsigned char *a) { void *q = mmap((void *)0, n, PROT_READ, MAP_FIXED, -1, 0); return q == MAP_FAILED; }
+D29 p53 static void peek(JSContext *ctx, E *e) { g(e->a); js_free(ctx, e->name); }¶void f(JSContext *ctx) { E *ne = js_mallocz(ctx, 8); peek(ctx, ne); }
+D29 p54 static void drop(JSContext *ctx, E *e, int k) { if (k) return; js_free(ctx, e); }¶void f(JSContext *ctx) { E *ne = js_mallocz(ctx, 8); drop(ctx, ne, 1); }
+D29 p55 static void drop(JSContext *ctx, E *e, int k) { if (k) js_free(ctx, e); }¶void f(JSContext *ctx) { E *ne = js_mallocz(ctx, 8); drop(ctx, ne, 1); }
+D29 p56 static void drop(JSContext *ctx, E *e, int k) { k ? js_free(ctx, e) : g(k); }¶void f(JSContext *ctx) { E *ne = js_mallocz(ctx, 8); drop(ctx, ne, 1); }
+D29 p57 void f(R *rt) { E *e = malloc(8); list_add_tail(e->ln, &rt->jobs); }
+D29 p58 void f(R *rt) { E *e = malloc(8); list_add_tail(link_of(e), &rt->jobs); }
+D29 p59 static void drop(JSContext *ctx, E *e, int k) { k && js_free(ctx, e); }¶void f(JSContext *ctx) { E *ne = js_mallocz(ctx, 8); drop(ctx, ne, 1); }
+D29 n60 JSValue f(JSContext *ctx, JSValue nt) { C *c = calloc(1, 8); return_if(g(c->a)); JSValue o = dyn_res_wrap(ctx, nt, id, c, cr_dispose); return o; }
+D29 p60 JSValue f(JSContext *ctx, JSValue nt) { C *c = calloc(1, 8); JSValue o = dyn_res_wrap(ctx, nt, id, c, NULL); return o; }
+D29 p61 JSValue f(JSContext *ctx, JSValue nt, void *other) { C *c = calloc(1, 8); c->a = 1; JSValue o = dyn_res_wrap(ctx, nt, id, other, drop); return o; }
+D24 p118 int f(int k) { char *p = g(); if (k) { free(p); goto done; } use(p); done: free(p); return 0; }
+D24 p119 int f(int k) { char *p = g(); if (k) { free(p); goto done; } use(p); done: if (p) free(p); return 0; }
+D24 p120 int f(int k) { char *p = g(); if (k) { free(p); goto done; } use(p); done: if (p != NULL) { wipe(p); free(p); } return 0; }
+D24 p121 int f(C *ctx, int k) { const char *s = JS_ToCString(ctx, v); if (k) { JS_FreeCString(ctx, s); goto done; } use(s); done: if (s) JS_FreeCString(ctx, s); return 0; }
+D24 p122 int f(C *ctx, int k) { JSValue v = mk(ctx); if (k) { JS_FreeValue(ctx, v); goto done; } use(v); done: JS_FreeValue(ctx, v); return 0; }
+D24 p123 int f(R *rt, int k) { JSValue v = mk(rt); if (k) { JS_FreeValueRT(rt, v); goto done; } done: JS_FreeValueRT(rt, v); return 0; }
+D24 p124 int f(C *ctx, int k) { JSAtom a = mk(ctx); if (k) { JS_FreeAtom(ctx, a); goto done; } done: JS_FreeAtom(ctx, a); return 0; }
+D24 p125 int f(C *ctx) { JSValue v = mk(ctx); if (a()) { JS_FreeValue(ctx, v); goto fail; } if (b()) goto fail; return 0; fail: JS_FreeValue(ctx, v); return -1; }
+D24 p126 int f(C *ctx, int k) { JSValue v = mk(ctx); if (k) { JS_FreeValue(ctx, v); goto l1; } return 1; l1: log_it(); l2: JS_FreeValue(ctx, v); return -1; }
+D24 p127 int f(C *ctx, int k) { JSValue v = mk(ctx); if (k) JS_FreeValue(ctx, v); JS_FreeValue(ctx, v); return 0; }
+D24 p128 int f(S *s, int k) { if (k) { free(s->p); goto done; } done: free(s->p); return 0; }
+D24 p129 int f(C *ctx, S *s, int k) { if (k) { JS_FreeValue(ctx, s->cb); goto done; } done: JS_FreeValue(ctx, s->cb); return 0; }
+D24 p130 int f(int n) { char *p = g(); for (int i = 0; i < n; i++) { if (bad(i)) { free(p); goto done; } } done: free(p); return 0; }
+D24 p131 int f(int n) { char *p = g(); for (;;) { if (bad(n)) { free(p); break; } } free(p); return 0; }
+D24 p132 int f(int n) { char *p = g(); do { if (bad(n)) { free(p); break; } use(p); } while (0); free(p); return 0; }
+D24 p133 int f(int n) { char *p = g(); switch (n) { case 1: free(p); goto done; default: break; } done: free(p); return 0; }
+D24 p134 static void drop(char *q) { free(q); }¶int f(int k) { char *p = g(); if (k) { drop(p); goto done; } done: free(p); return 0; }
+D24 p135 #define XFREE(x) free(x)¶int f(int k) { char *p = g(); if (k) { XFREE(p); goto done; } done: XFREE(p); return 0; }
+D24 p136 int f(int k) { FILE *x = o(); if (k) { fclose(x); goto done; } done: if (x) fclose(x); return 0; }
+D24 p137 int f(int k) { int fd = o(); if (k) { close(fd); goto done; } done: if (fd >= 0) close(fd); return 0; }
+D24 p138 int f(C *c, int k) { char *p = js_malloc(c, 1); if (k) { js_free(c, p); goto done; } done: js_free(c, p); return 0; }
+D24 p139 int f(int k) { EVP *e = o(); if (k) { EVP_MD_CTX_free(e); goto done; } done: if (e) EVP_MD_CTX_free(e); return 0; }
+D24 p140 int f(sqlite3_stmt *st, int k) { if (k) { sqlite3_finalize(st); goto done; } done: sqlite3_finalize(st); return 0; }
+D24 p141 int f(C *ctx, int k) { JSValue v = mk(ctx); if (k) { JS_FreeValue(ctx, v); ret = -1; goto done; } use(v); done: if (!JS_IsUndefined(v)) JS_FreeValue(ctx, v); return ret; }
+D24 p142 int f(C *ctx, int n) { JSValue v = mk(ctx); for (int i = 0; i < n; i++) { JS_FreeValue(ctx, v); } return 0; }
+D24 p143 int f(C *ctx, JSValue *tab, int i, int k) { if (k) { JS_FreeValue(ctx, tab[i]); goto done; } done: JS_FreeValue(ctx, tab[i]); return 0; }
+D24 p144 int f(int k) { char *p = g(); if (k)¶{¶free(p);¶goto¶done;¶}¶done:¶free(¶(void *)p¶);¶return 0; }
+D24 p145 int f(int k) { char *p = g(); if (k) return free(p), goto_done(); free(p), free(p); return 0; }
+D24 p146 int f(C *ctx, int k) { JSValue v = mk(ctx); if (k) { __JS_FreeValue(ctx, v); goto done; } done: __JS_FreeValue(ctx, v); return 0; }
+D24 p147 int f(C *ctx, int k) { JSValue v = mk(ctx); JSValue d = JS_DupValue(ctx, v); if (k) { JS_FreeValue(ctx, v); goto done; } done: JS_FreeValue(ctx, v); JS_FreeValue(ctx, d); return 0; }
+D24 n125 int f(int k) { char *p = g(); if (k) { free(p); p = NULL; goto done; } done: free(p); return 0; }
+D24 n126 int f(C *ctx, int k) { const char *s = JS_ToCString(ctx, v); if (k) { JS_FreeCString(ctx, s); s = NULL; goto done; } done: if (s) JS_FreeCString(ctx, s); return 0; }
+D24 n127 int f(C *ctx, int k) { JSValue v = mk(ctx); if (k) { JS_FreeValue(ctx, v); v = JS_UNDEFINED; goto done; } done: JS_FreeValue(ctx, v); return 0; }
+D24 n128 int f(C *ctx, int k) { JSValue v = mk(ctx); if (k) { JS_FreeValue(ctx, v); return -1; } JS_FreeValue(ctx, v); return 0; }
+D24 n129 int f(C *ctx, int k) { JSValue v = mk(ctx); if (k) { JS_FreeValue(ctx, v); goto out; } JS_FreeValue(ctx, v); out: return 0; }
+D24 n130 int f(C *ctx, JSValue v) { JS_DupValue(ctx, v); JS_FreeValue(ctx, v); JS_FreeValue(ctx, v); return 0; }
+D24 n131 int f(C *ctx, JSAtom a) { JS_DupAtom(ctx, a); JS_FreeAtom(ctx, a); JS_FreeAtom(ctx, a); return 0; }
+D24 n132 int f(C *ctx) { JSValue v = mk(ctx); JS_FreeValue(ctx, v); v = mk(ctx); JS_FreeValue(ctx, v); return 0; }
+D24 n133 int f(C *ctx, JSValue *tab, int n) { for (int i = 0; i < n; i++) JS_FreeValue(ctx, tab[i]); return 0; }
+D24 n134 int f(C *ctx, int n) { for (int i = 0; i < n; i++) { JSValue v = get(ctx, i); JS_FreeValue(ctx, v); } return 0; }
+D24 n135 int f(C *ctx, S *s) { JS_FreeValue(ctx, s->cb); s->cb = JS_UNDEFINED; JS_FreeValue(ctx, s->cb); return 0; }
+D24 n136 int f(C *ctx, S *s) { JS_FreeValue(ctx, s->cb); reload(ctx, s); JS_FreeValue(ctx, s->cb); return 0; }
+D24 n137 int f(C *ctx) { JSValue v = mk(ctx); JS_FreeValue(ctx, v); JS_ToPropertyKeyInto(ctx, &v); JS_FreeValue(ctx, v); return 0; }
+D24 n138 int f(C *ctx, int k) { JSValue v = mk(ctx); int owned = 1; if (k) { JS_FreeValue(ctx, v); owned = 0; goto done; } done: if (owned) JS_FreeValue(ctx, v); return 0; }
+D24 n139 int f(int k) { int fd = o(); if (k) { close(fd); fd = -1; goto done; } done: if (fd >= 0) close(fd); return 0; }
+D24 n140 int f(int k) { char *p = g(); if (k) { free(p); goto done; } return 0; done: log_it(); return -1; }
+D24 n141 int f(int k) { char *p = g(), *q = g(); if (k) { free(p); goto done; } free(q); return 0; done: free(q); return 1; }
+D24 n142 int f(C *ctx, JSValue v) { JSValue w = JS_DupValue(ctx, v); JS_FreeValue(ctx, v); v = w; JS_FreeValue(ctx, v); return 0; }
+D24 n143 int f(C *ctx, JSValue a, JSValue b) { JS_FreeValue(ctx, a); JS_FreeValue(ctx, b); return 0; }
+D24 n144 int f(C *ctx, N *n) { while (n->k) { JS_FreeValue(ctx, n->v); n = n->next; } return 0; }
+D24 n145 int f(C *ctx, S *s) { s->v = JS_DupValue(ctx, s->v); JS_FreeValue(ctx, s->v); JS_FreeValue(ctx, s->v); return 0; }
+D24 n146 int f(C *ctx, JSValue v, int k) { if (k) JS_DupValue(ctx, v); JS_FreeValue(ctx, v); if (k) JS_FreeValue(ctx, v); return 0; }
+D24 n147 int f(C *ctx, JSValue v) { keep[0] = JS_DupValueRT(rt, v); JS_FreeValue(ctx, v); return 0; }
+D24 p148 static void drop(C *ctx, JSValue q) { JS_FreeValue(ctx, q); }¶int f(C *ctx, int k) { JSValue v = mk(ctx); if (k) { drop(ctx, v); goto done; } done: JS_FreeValue(ctx, v); return 0; }
+D24 p149 #define DROP(x) JS_FreeValue(ctx, x)¶int f(C *ctx, int k) { JSValue v = mk(ctx); if (k) { DROP(v); goto done; } done: DROP(v); return 0; }
+D24 p150 int f(C *ctx, int k) { JSValue v = mk(ctx); JS_DupValue(ctx, v); JS_FreeValue(ctx, v); if (k) { JS_FreeValue(ctx, v); goto done; } done: JS_FreeValue(ctx, v); return 0; }
+D24 p151 int f(C *ctx, int k) { JSValue v = mk(ctx); if (k) { JS_FreeValue(ctx, v), ret = -1; goto done; } done: JS_FreeValue(ctx, v); return ret; }
+D24 n148 static void swap(C *ctx, JSValue q) { JS_DupValue(ctx, q); JS_FreeValue(ctx, q); }¶int f(C *ctx, JSValue v) { swap(ctx, v); JS_FreeValue(ctx, v); return 0; }
+D24 n149 #define DROP(x) do { JS_FreeValue(ctx, x); x = JS_UNDEFINED; } while (0)¶int f(C *ctx, JSValue v) { DROP(v); DROP(v); return 0; }
+D24 n150 int f(C *ctx) { JS_FreeAtom(ctx, JS_ATOM_length); JS_FreeAtom(ctx, JS_ATOM_length); return 0; }
+D24 n151 int f(C *ctx) { JS_FreeValue(ctx, JS_UNDEFINED); JS_FreeValue(ctx, JS_UNDEFINED); return 0; }
+D24 p152 int f(char **pp, char *p) { int k = 0; if (k) log_it(); **&pp = 0; free(p); free(p); if (k) done(); return 0; }
+D24 n152 int f(char ***q, char *p) { int k = 1; free(p); **q = 0; if (k) return 1; return 0; }
+D24 n153 int f(S *p, int d) { while (p->depth >= d) { JS_FreeValue(p->ctx, p->stack[p->depth]); p->depth--; } return 0; }
+D24 n154 int f(S *c) { while (c->qn) { JS_FreeValue(ctx, c->q[c->qh]); c->qh = (c->qh + 1) % N; c->qn--; } return 0; }
+D24 n155 int f(T t) { while (t.depth > 0) { free(t.stack[t.depth]); t.depth -= 1; } return 0; }
+D24 p153 int f(S *p, int d) { while (d--) { JS_FreeValue(p->ctx, p->stack[p->depth]); p->other--; } return 0; }
+D24 n156 #define GET(n) do { v = JS_GetPropertyStr(ctx, o, n); use(v); JS_FreeValue(ctx, v); } while (0)¶int f(C *ctx) { JSValue v; GET("a"); GET("b"); return 0; }
+D24 p154 #define LOG(n) do { int q = n; use(q); } while (0)¶int f(C *ctx, JSValue v) { JS_FreeValue(ctx, v); LOG(1); JS_FreeValue(ctx, v); return 0; }
+D24 n157 static JSValue conv_free(C *ctx, JSValue q) { JS_FreeValue(ctx, q); return mk(ctx); }¶int f(C *ctx, JSValue v) { v = conv_free(ctx, v); JS_FreeValue(ctx, v); return 0; }
+D24 p155 static JSValue conv_free(C *ctx, JSValue q) { JS_FreeValue(ctx, q); return mk(ctx); }¶int f(C *ctx, JSValue v) { JSValue w; w = conv_free(ctx, v); JS_FreeValue(ctx, v); return 0; }
+D24 n158 int f(C *ctx, JSValue v) { if (JS_IsException(v)) { JS_FreeValue(ctx, v); } JS_FreeValue(ctx, v); return 0; }
+D24 n159 int f(C *ctx, JSValue v) { if (!JS_IsUndefined(v)) use(v); else JS_FreeValue(ctx, v); JS_FreeValue(ctx, v); return 0; }
+D24 p156 int f(C *ctx, JSValue v) { if (!JS_IsException(v)) { JS_FreeValue(ctx, v); } JS_FreeValue(ctx, v); return 0; }
+D24 n160 int f(C *ctx) { JSValue i = JS_UNDEFINED, v = mk(ctx); for (int k = 0; k < 4; k++) { i = JS_NewInt64(ctx, k); if (JS_IsException(i)) goto out; v = get(ctx, i); if (JS_IsException(v)) goto out; JS_FreeValue(ctx, v); JS_FreeValue(ctx, i); } return 0; out: JS_FreeValue(ctx, i); JS_FreeValue(ctx, v); return -1; }
+D24 p157 int f(C *ctx) { JSValue v = mk(ctx); for (int k = 0; k < 4; k++) { if (bad(k)) goto out; v = get(ctx, k); JS_FreeValue(ctx, v); } return 0; out: JS_FreeValue(ctx, v); return -1; }
+D24 n161 #define JMP(h) __attribute__((musttail)) return h(ctx)¶#define THROW() JMP(on_throw)¶int f(C *ctx, JSValue v, int k) { if (k) { JS_FreeValue(ctx, v); THROW(); } JS_FreeValue(ctx, v); return 0; }
+D24 p158 #define NOTE() log_it(on_note)¶int f(C *ctx, JSValue v, int k) { if (k) { JS_FreeValue(ctx, v); NOTE(); } JS_FreeValue(ctx, v); return 0; }
+D24 n162 int f(C *ctx, JSValue o) { JSValue v; OPT("a", { if (bad(v)) { JS_FreeValue(ctx, v); return -1; } if (worse(v)) { JS_FreeValue(ctx, v); return -1; } }); return 0; }
+D24 n163 int f(C *ctx, int a, int b, int c, int d) { int live = 0; JSValue v = mk(ctx); if (a) x = 1; if (b) y = 1; if (c) z = 1; if (d) w = 1; if (a) { free(p1); } if (b) { free(p2); } if (c) { free(p3); } if (d) { free(p4); } JS_FreeValue(ctx, v); if (bad()) goto oom; return 0; oom: if (live) { JS_FreeValue(ctx, v); } return -1; }
+D24 p159 int f(C *ctx) { int live = 1; JSValue v = mk(ctx); JS_FreeValue(ctx, v); if (bad()) goto oom; return 0; oom: if (live) { JS_FreeValue(ctx, v); } return -1; }
+D24 p160 int f(C *ctx, E *tab, int n, int k) { if (k) { JS_FreePropertyEnum(ctx, tab, n); goto done; } done: JS_FreePropertyEnum(ctx, tab, n); return 0; }
+D24 p161 int f(struct ifaddrs *a, int k) { if (k) { freeifaddrs(a); goto done; } done: freeifaddrs(a); return 0; }
+D24 p162 int f(iconv_t c, int k) { if (k) { iconv_close(c); goto done; } done: iconv_close(c); return 0; }
+D24 n164 int f(C *ctx, E *tab, int n, int k) { if (k) { JS_FreePropertyEnum(ctx, tab, n); tab = NULL; goto done; } done: if (tab) JS_FreePropertyEnum(ctx, tab, n); return 0; }
+D24 n165 int f(C *ctx, E *a, E *b, int n) { JS_FreePropertyEnum(ctx, a, n); JS_FreePropertyEnum(ctx, b, n); return 0; }
+D24 n166 #define NEXT(n) do { v = JS_GetPropertyStr(ctx, o, n); } while (0)¶int f(C *ctx) { JSValue v = mk(ctx); JS_FreeValue(ctx, v); NEXT("b"); JS_FreeValue(ctx, v); return 0; }
+D22 p7 void f(char *d, const char *s) { char other[8]; memcpy(d, s, sizeof(other)); }
+D22 p8 void f(char *d, const char *s, int other) { memcpy(d, s, sizeof other); }
+D22 p9 void f(char *d, const char *s, T *z) { memmove(d, s, sizeof(*z)); }
+D22 p10 int f(char *d, const char *s, T *z) { return memcmp(d, s, sizeof(*z)); }
+D22 p11 void f(P *p, Q *q) { memset(p, 0, sizeof(*q)); }
+D22 p12 void f(char *d, const char *s, T *z) { __builtin_memcpy(d, s, sizeof(*z)); }
+D22 p13 void f(struct A *d, const struct A *s) { memcpy(d, s, sizeof(struct B)); }
+D22 p14 typedef struct { int x; } A; typedef struct { int x, y; } B; void f(A *d, const A *s) { memcpy(d, s, sizeof(B)); }
+D22 p15 void f(S *p, const char *s, T *t) { memcpy(p->body, s, sizeof(t->hdr)); }
+D22 p16 void f(S *p, const char *s) { memcpy(p->body, s, sizeof(p->hdr)); }
+D22 p17 void f(char *d, const char *s) { memcpy(d, s, sizeof(g_other[0])); }
+D22 p18 void f(char *d, const char *s, T *z, int n)¶{¶memcpy(d,¶s,¶n * sizeof(*z));¶}
+D22 p19 void f(char *d, const char *s, T *z) { memcpy(d, s, sizeof(*z) + 1); }
+D22 p20 void f(struct A *d, struct A *s, struct B t) { memcpy(&d, &s, sizeof(t)); }
+D22 p21 void f(S *s, const char *x) { char buf[4]; memcpy(s->buf, x, sizeof(buf)); }
+D22 p22 void f(char *d, const char *s, char *o) { strncpy(d, s, sizeof(o)); }
+D22 p23 void f(P *p, Q *q) { bzero(p, sizeof(*q)); }
+D22 p24 void f(char *d, const char *s, T *z) { memcpy((char *)d, (const char *)s, sizeof(*z)); }
+D22 p25 #define COPYH(d, s) memcpy(d, s, sizeof(g_hdr))¶void f(char *d, const char *s) { COPYH(d, s); }
+D22 p26 void f(P *p, Q *q) { explicit_bzero(p, sizeof(*q)); }
+D22 p27 void f(S *d, const S *s, T *z) { memcpy(&d->a, &s->a, sizeof(z->b)); }
+D22 p28 void f(S *s, const char *x) { memcpy(s->name, x, sizeof(s->path)); }
+D22 n3 void f(char *d, const char *s) { memcpy(d, s, sizeof(*d)); }
+D22 n4 void f(T *d, const T *s, int n) { memcpy(d, s, n * sizeof(d[0])); }
+D22 n5 void f(A *a, const char *p) { memcpy(&a->hdr, p, sizeof(a->hdr)); }
+D22 n6 void f(struct A *d, const struct A *s) { memcpy(d, s, sizeof(struct A)); }
+D22 n7 void f(uint32_t *d, const char *s) { memcpy(d, s, sizeof(uint32_t)); }
+D22 n8 void f(const char *p) { uint64_t v; memcpy(&v, p, sizeof(v)); }
+D22 n9 void f(P *p) { memset(p, 0, sizeof(*p)); }
+D22 n10 void f(D *d, const char *s) { memcpy(d->name, s, sizeof(d->name) - 1); }
+D22 n11 void f(char *out, int off, int x) { memcpy(out + off, &x, sizeof(x)); }
+D22 n12 void f(const char *p) { uint64_t v; memcpy(&v, p, sizeof(uint64_t)); }
+D22 n13 void f(S *s, const char *x) { memcpy(s->buf, x, sizeof(s->buf)); }
+D22 n14 void f(S *s, char *t) { memcpy(t, s->id, sizeof(s->id)); }
+D22 n15 static int g_tab[4]; void f(int *d) { memcpy(d, g_tab, sizeof(g_tab) / sizeof(g_tab[0]) * sizeof(*d)); }
+D22 n16 void f(S *a, S *b, S *c) { memcpy(a->key, b->key, sizeof(c->key)); }
+D22 n17 void f(S *p, const char *s) { memcpy(p, s, sizeof(p->hdr)); }
+D22 n18 void f(S *s, const char *x) { memcpy(s->buf, x, sizeof(buf)); }
+D22 n19 void f(int *d, const int *s, int n) { memcpy(d, s, n * sizeof(int)); }
+D22 n20 void f(S *s, const char *x, int i) { memcpy(s->v[i].name, x, sizeof(s->v[0].name)); }
+D22 n21 void f(char *d) { memcpy(d, MAGIC, sizeof(MAGIC) - 1); }
+D22 n22 void f(int **own, int **idx, int n) { memcpy(*own, *idx, n * sizeof **own); }
+D22 n23 void f(H *h) { uint32_t *hist = h->hist; memset(hist, 0, sizeof(h->hist)); }
+D22 n24 void f(K *k, int nc) { S *ns = malloc(nc * sizeof *k->seg); memcpy(ns, k->seginl, k->nseg * sizeof *k->seg); k->seg = ns; }
+D22 p29 void f(S *s, const char *x) { char *b = s->buf; memcpy(b, x, sizeof(s->other)); }
+D22 p30 void f(int **own, int **idx, int n, int **z) { memcpy(*own, *idx, n * sizeof **z); }
+D39 p6 void f(__m128i v) { uint8_t b[8]; _mm_storeu_si128((__m128i *)b, v); }
+D39 p7 void f(__m128i v) { uint8_t b[8]; _mm_storeu_si128((__m128i *)&b[0], v); }
+D39 p8 void f(__m128i v) { uint8_t b[16]; _mm_storeu_si128((__m128i *)(b + 8), v); }
+D39 p9 void f(__m128i v) { uint8_t b[16]; _mm_storeu_si128((__m128i *)&b[4], v); }
+D39 p10 #define N 8¶void f(__m128i v) { uint8_t b[N]; _mm_storeu_si128((__m128i *)b, v); }
+D39 p11 void f(__m128i v) { uint8_t b[2 * 4]; _mm_storeu_si128((__m128i *)b, v); }
+D39 p12 void f(__m128i v) { uint8_t a[16], b[8]; _mm_storeu_si128((__m128i *)b, v); use(a); }
+D39 p13 void f(uint8x16_t v) { uint8_t b[8]; vst1q_u8(b, v); }
+D39 p14 void f(uint8x8_t v) { uint8_t b[4]; vst1_u8(b, v); }
+D39 p15 void f(uint32x4_t v) { uint32_t w[2]; vst1q_u32(w, v); }
+D39 p16 void f(__m256i v) { uint8_t b[16]; _mm256_storeu_si256((__m256i *)b, v); }
+D39 p17 void f(__m128 v) { float x[2]; _mm_store_ps(x, v); }
+D39 p18 void f(__m128d v) { double d[1]; _mm_storeu_pd(d, v); }
+D39 p19 void f(__m128i v) { uint64_t t[1]; _mm_storeu_si128((__m128i *)t, v); }
+D39 p20 void f(__m128i v) { uint8_t b[8]; uint8_t *p = b; _mm_storeu_si128((__m128i *)p, v); }
+D39 p21 void f(uint8x16x2_t v) { uint8_t b[16]; vst1q_u8_x2(b, v); }
+D39 p22 void f(uint8x16x2_t v) { uint8_t b[16]; vst2q_u8(b, v); }
+D39 p23 void f(__m128i v) { char b[12]; _mm_stream_si128((__m128i *)b, v); }
+D39 p24 void f(__m128i v)¶{¶unsigned char b[8];¶_mm_storeu_si128(¶(__m128i *)(void *)b,¶v);¶}
+D39 p25 static uint8_t g[8];¶void f(__m128i v) { _mm_storeu_si128((__m128i *)g, v); }
+D39 p26 void f(__m128i v) { uint8_t b[sizeof(uint64_t)]; _mm_storeu_si128((__m128i *)b, v); }
+D39 p27 void f(uint8x16x4_t v) { uint8_t b[48]; vst4q_u8(b, v); }
+D39 p28 void f(uint8x8_t v) { uint8_t b[16]; vst1_u8(b + 12, v); }
+D39 p29 void f(__m512i v) { uint8_t b[32]; _mm512_storeu_si512(b, v); }
+D39 p30 void f(__m128i v) { uint8_t b[4]; _mm_storel_epi64((__m128i *)b, v); }
+D39 p31 void f(__m128i v) { uint8_t b[2]; _mm_storeu_si32(b, v); }
+D39 p32 void f(__m128i v) { uint16_t h[4]; uint16_t *p; p = h + 2; _mm_storel_epi64((__m128i *)(p + 1), v); }
+D39 n2 void f(__m128i v) { uint8_t b[16]; _mm_storeu_si128((__m128i *)b, v); }
+D39 n3 void f(__m256i v) { uint8_t b[32]; _mm256_storeu_si256((__m256i *)b, v); }
+D39 n4 void f(__m128i v) { uint64_t t[2]; _mm_storeu_si128((__m128i *)t, v); }
+D39 n5 void f(uint32x4_t v) { uint32_t w[4]; vst1q_u32(w, v); }
+D39 n6 void f(__m128i v) { uint8_t b[8]; _mm_storel_epi64((__m128i *)b, v); }
+D39 n7 void f(__m128 v) { float x[1]; _mm_store_ss(x, v); }
+D39 n8 void f(__m128d v) { double d[1]; _mm_store_sd(d, v); }
+D39 n9 void f(__m128i v) { uint8_t b[4]; _mm_storeu_si32(b, v); }
+D39 n10 void f(uint8x8_t v) { uint8_t b[8]; vst1_u8(b, v); }
+D39 n11 void f(__m128i v) { uint8_t b[64]; _mm_storeu_si128((__m128i *)(b + 16), v); }
+D39 n12 void f(__m128i v, int n) { uint8_t *b = malloc(n); _mm_storeu_si128((__m128i *)b, v); }
+D39 n13 void f(__m128i v, uint8_t b[8]) { _mm_storeu_si128((__m128i *)b, v); }
+D39 n14 void f(uint8x16_t v) { uint8_t b[1]; vst1q_lane_u8(b, v, 0); }
+D39 n15 #define N 32¶void f(__m128i v) { uint8_t b[N]; _mm_storeu_si128((__m128i *)b, v); }
+D39 n16 void f(__m128i v) { long long t[2]; _mm_storeu_si128((__m128i *)t, v); }
+D39 n17 void f(__m128i v) { __m128i t[1]; _mm_store_si128(t, v); }
+D39 n18 void f(__m128i v) { uint8_t b[32]; uint8_t *p = b + 16; _mm_storeu_si128((__m128i *)p, v); }
+D39 n19 void f(__m128i v, int i) { uint8_t b[16]; _mm_storeu_si128((__m128i *)(b + i), v); }
+D39 n20 void f(uint8x16x2_t v) { uint8_t b[32]; vst2q_u8(b, v); }
+D39 n21 void f(__m128i v, uint8_t *q) { uint8_t b[8]; uint8_t *p = b; p = q; _mm_storeu_si128((__m128i *)p, v); }
+D39 n22 void f(uint16x8_t v) { uint16_t h[8]; vst1q_u16(h, v); }
+D47 p5 int f(char **out) { *out = malloc(8); if (bad()) return -1; return 0; }
+D47 p6 int f(char **out) { *out = malloc(8); if (bad()) { return -1; } return 0; }
+D47 p7 int f(char **out) { (*out) = malloc(8); if (bad()) return -1; return 0; }
+D47 p8 int f(char **out) { out[0] = malloc(8); if (bad()) return -1; return 0; }
+D47 p9 int f(char **out) { if (posix_memalign((void **)out, 16, 64)) return -1; if (bad()) return -1; return 0; }
+D47 p10 int f(char **out, int v) { if (asprintf(out, "%d", v) < 0) return -1; if (bad()) return -1; return 0; }
+D47 p11 int f(char **out) { char *q = malloc(8); if (!q) return -1; *out = q; if (bad()) return -1; return 0; }
+D47 p12 int f(char **out) { *out = malloc(8); if (bad()) return -EINVAL; return 0; }
+D47 p13 int f(char **out) { int rc = 0; *out = malloc(8); if (bad()) { rc = -1; return rc; } return rc; }
+D47 p14 int f(char **out) { int rc; *out = malloc(8); rc = step(); if (rc < 0) return rc; return 0; }
+D47 p15 int f(char **out) { int rc; *out = malloc(8); rc = step(); if (rc) goto fail; return 0; fail: return rc; }
+D47 p16 int f(char **out) { *out = malloc(8); if (bad()) return 1; return 0; }
+D47 p17 bool f(char **out) { *out = malloc(8); if (bad()) return false; return true; }
+D47 p18 int f(char **a, char **b) { *a = malloc(8); *b = malloc(8); if (!*a || !*b) return -1; return 0; }
+D47 p19 int f(char **out, int n) { *out = malloc(8); for (int i = 0; i < n; i++) if (bad(i)) return -1; return 0; }
+D47 p20 int f(char **out, int k) { *out = malloc(8); switch (k) { case 1: return -1; default: break; } return 0; }
+D47 p21 int f(char **out) { *out = malloc(8); if (bad()) goto fail; return 0; fail: log_it(); return -1; }
+D47 p22 int f(char **out, int k) { *out = malloc(8); if (bad()) { if (k) free(*out); return -1; } return 0; }
+D47 p23 JSValue f(JSContext *c, char **out) { *out = js_mallocz(c, 8); if (bad()) return JS_EXCEPTION; return JS_UNDEFINED; }
+D47 p24 static char *f(char **err, char **out) { *out = strdup("x"); if (bad()) return NULL; return *out; }
+D47 p25 int f(char **out)¶{¶    *out =¶        (char *)malloc(8);¶    if (bad())¶        return¶            -1;¶    return 0;¶}
+D47 p26 int f(S **out) { *out = calloc(1, sizeof **out); (*out)->v = 1; if (bad()) return DYN_ERR_NOMEM; return 0; }
+D47 p27 int f(char **out) { *out = malloc(8); if (bad()) goto fail; return 0; fail: x1(); x2(); x3(); x4(); x5(); x6(); log_a_rather_long_diagnostic_message_number_one("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); return -1; }
+D47 n2 int f(char **out) { *out = malloc(8); if (!*out) return -1; return 0; }
+D47 n3 int f(char **out) { *out = malloc(8); if (bad()) { free(*out); *out = NULL; return -1; } return 0; }
+D47 n4 int f(char **out) { *out = malloc(8); if (bad()) goto fail; return 0; fail: free(*out); return -1; }
+D47 n5 int f(char **out) { if (bad()) return -1; *out = malloc(8); return 0; }
+D47 n6 int f(char **out) { *out = malloc(8); return 0; }
+D47 n7 int f(char **out) { char *q = malloc(8); if (bad()) { free(q); return -1; } *out = q; return 0; }
+D47 n8 int f(JSContext *c, char **out) { *out = js_malloc(c, 8); if (bad()) { js_free(c, *out); return -1; } return 0; }
+D47 n9 int f(char **out) { char *q; *out = malloc(8); q = *out; if (bad()) { free(q); return -1; } return 0; }
+D47 n10 static void drop(char **pp) { free(*pp); *pp = 0; }¶int f(char **out) { *out = malloc(8); if (bad()) { drop(out); return -1; } return 0; }
+D47 n11 int f(char **out) { *out = malloc(8); if (bad()) { x_free(*out); return -1; } return 0; }
+D47 n12 int f(char **out) { if (posix_memalign((void **)out, 16, 64)) return -1; return 0; }
+D47 n13 int f(char **out, int v) { if (asprintf(out, "%d", v) < 0) return -1; return 0; }
+D47 n14 int f(char **a, char **b) { *a = malloc(8); *b = malloc(8); if (!*a || !*b) { free(*a); free(*b); return -1; } return 0; }
+D47 n15 int f(char **out) { int rc = 0; *out = malloc(8); return rc; }
+D47 n16 int f(char **out) { int rc; *out = malloc(8); rc = step(); if (rc < 0) goto fail; return rc; fail: free(*out); return rc; }
+D47 n17 bool f(char **out) { *out = malloc(8); return true; }
+D47 n18 int f(char **out) { *out = malloc(8); if (*out == NULL) return -1; return 0; }
+D47 n19 int f(char **out) { char *q = malloc(8); if (!q) return -1; *out = q; return 0; }
+D47 n20 int f(char **out, S *s) { *out = s->p; if (bad()) return -1; return 0; }
+D47 n21 int f(char **out) { *out = malloc(8); if (bad()) { js_free_rt(rt, *out); return -1; } return 0; }
+D47 n22 int f(S **out) { *out = calloc(1, 8); if (!*out) goto fail; return 0; fail: return -1; }
+D47 n23 int f(char **out) { char *q = malloc(8); *out = q; if (!q) return -1; return 0; }
+D47 n24 int f(const char **p, int n) { while (n--) { if (**p == 'x') return -1; (*p)++; } return 0; }
+D47 n25 int f(char **out) { *out = malloc(8); if (bad()) { release_all(out); return -1; } return 0; }
+D47 n26 int f(char **out) { char *b = malloc(8); if (!b) goto bad; *out = b; return 1; bad: free(b); return 0; }
+D47 n27 int f(char **out) { int ok = 0; *out = malloc(8); if (step()) ok = 1; if (!ok) { free(*out); *out = NULL; } return ok; }
+D47 n28 int f(char **out, int n) { if (n > 0 && n < 8) { *out = malloc(n); } if (n == 0 || n >= 8) return 2; return 0; }
+D47 n29 int f(char **chunks) { char *na = realloc(*chunks, 16); if (!na) return -1; *chunks = na; if (bad()) return -1; return 0; }
+D47 n30 int f(int **out) { int n = count(); if (n == 0) return 0; *out = malloc(n); if (!*out) return 0; return n; }
+D47 n31 int f(char **out) { int rc = -1; if (go()) { *out = malloc(8); rc = 0; goto done; } done: return rc; }
+D47 p28 int f(char **out) { int err; *out = malloc(8); err = step(); if (err) return err; return 0; }
+D47 p29 int f(char **out) { *out = malloc(8); if (bad()) return 0; return 1; }
+D47 p30 int f(char **out) { *out = malloc(8); if (bad()) goto fail; return 1; fail: return 0; }
+D47 n32 int f(char **out, int t, int n) { if (t) { *out = malloc(8); if (!*out) return -1; return 0; } if (n == 0) return -1; return 1; }
+D22 n25 void f(int *d, const int *s) { memcpy(d, s, sizeof(g_tab) / sizeof(g_tab[0]) * sizeof(*d)); }
+D39 n23 void f(__m128i v) { uint32_t w[8]; _mm_storeu_si128((__m128i *)((uint8_t *)w + 8), v); }
+D39 p33 void f(__m128i v) { uint32_t w[8]; _mm_storeu_si128((__m128i *)((uint8_t *)w + 20), v); }
+D47 n33 int f(char **out) { *out = realloc(*out, 16); if (bad()) return -1; return 0; }
+D47 p31 int f(char **out) { int n; *out = malloc(8); n = -1; if (bad()) return n; return 0; }
+D47 n34 int f(C *ctx, char **out, int n) { char *tmp = js_realloc(ctx, *out, n); if (!tmp) return -1; *out = tmp; if (n > 10) return -1; return 0; }
+D47 n35 int f(C *ctx, char **out, int n) { *out = js_realloc(ctx, *out, n); if (n > 10) return -1; return 0; }
+D47 p32 int f(void **out) { int rc; rc = posix_memalign(out, 64, 128); if (rc) return -1; if (bad()) return -1; return 0; }
+D47 p33 int f(char **out) { *out = malloc(4); if (x) return DYN_E_TOKEN; return DYN_OK; }
+D47 p34 int f(char **out) { *out = malloc(4); if (x) return ERR_BROKEN; return 0; }
+D47 n36 int f(char **out) { *out = malloc(4); if (x) return HTTPK_E_OK; return HTTPK_E_NONE; }
+D47 n37 int f(char **out, int n) { if (!(*out = malloc(n))) return -1; return 0; }
+D47 n38 int f(char **out, int n) { if ((*out = malloc(n)) == NULL) return -1; return 0; }
+D47 n39 int f(char **out, int n) { char *q; if (!(q = malloc(n))) return -1; *out = q; return 0; }
+D47 p35 int f(char **out, int n) { if (!(*out = malloc(n))) return -1; if (bad()) return -1; return 0; }
+D24 p163 int f(char *p, int x) { int ok = 0; free(p); ok |= x; if (ok) free(p); return 0; }
+D24 p164 int f(S *s, char *p) { s->flag = 0; free(p); probe(s); if (s->flag) free(p); return 0; }
+D24 p165 static int g;¶int f(char *p) { g = 0; free(p); run_callbacks(); if (g) free(p); return 0; }
+D24 p166 int f(char *p) { int flag = 0; free(p); probe(&flag); if (flag) free(p); return 0; }
+D24 p167 int f(C *ctx, S *s) { s->val = JS_UNDEFINED; fill(ctx, s); JS_FreeValue(ctx, s->val); JS_FreeValue(ctx, s->val); return 0; }
+D24 n167 int f(char *p) { int ok = 0; free(p); log_it(); if (ok) free(p); return 0; }
+D24 p168 static void drop_both(C *ctx, char *p, JSValue v) { free(p); JS_FreeValue(ctx, v); }¶int f(C *ctx, char *p, JSValue v) { drop_both(ctx, p, v); free(p); return 0; }
+D24 p169 static void drop_both(C *ctx, char *p, JSValue v) { free(p); JS_FreeValue(ctx, v); }¶int f(C *ctx, char *p, JSValue v) { drop_both(ctx, p, v); JS_FreeValue(ctx, v); return 0; }
+D24 n168 #define REFETCH(x) x = get_value(ctx)¶int f(C *ctx, JSValue v) { JS_FreeValue(ctx, v); REFETCH(v); JS_FreeValue(ctx, v); return 0; }
+D39 n24 void f(__m128i v) { char *argv[2]; _mm_storeu_si128((__m128i *)argv, v); }
+D39 p34 void f(__m128i v) { char *argv[1]; _mm_storeu_si128((__m128i *)argv, v); }
+D39 n25 static uint8_t out[4];¶void f(uint8_t *out, uint8x16_t v) { vst1q_u8(out, v); }
+D39 p35 void f(__m128 v) { float tmp[2]; _mm_store_ps1(tmp, v); }
+D39 p36 void f(__m128d v) { double tmp[1]; _mm_store_pd1(tmp, v); }
+D39 p37 void f(__m256i v) { uint8_t a[16], b[8]; _mm256_storeu2_m128i((__m128i *)a, (__m128i *)b, v); }
+D39 n26 void f(__m256i v) { uint8_t a[16], b[16]; _mm256_storeu2_m128i((__m128i *)a, (__m128i *)b, v); }
+D24 p170 #define BAIL() goto out¶int f(char *p, int k) { if (k) { free(p); BAIL(); } return 0; out: free(p); return -1; }
+D24 p171 #define BAIL() do { log_it(); goto out; } while (0)¶int f(char *p, int k) { if (k) { free(p); BAIL(); } return 0; out: free(p); return -1; }
+D24 p172 #define CHK(c) do { if (!(c)) goto out; } while (0)¶int f(char *p, int k) { free(p); CHK(k); return 0; out: free(p); return -1; }
+D24 p173 #define CHK(c) do { if (!(c)) goto out; } while (0)¶int f(C *ctx, JSValue v, int k) { JS_FreeValue(ctx, v); CHK(k); return 0; out: JS_FreeValue(ctx, v); return -1; }
+D24 p174 #define PUT(x) do { if (add(x)) goto oom; } while (0)¶int f(C *ctx, JSValue v, int n) { for (int i = 0; i < n; i++) { JS_FreeValue(ctx, v); PUT(i); v = mk(ctx); } return 0; oom: JS_FreeValue(ctx, v); return -1; }
+D24 n169 #define CHK(c) do { if (!(c)) goto out; } while (0)¶int f(char *p, int k) { free(p); p = NULL; CHK(k); return 0; out: free(p); return -1; }
+D24 n170 #define CHK(c) do { if (!(c)) goto other; } while (0)¶int f(char *p, int k) { free(p); CHK(k); return 0; out: free(p); return -1; other: return -2; }
+D24 n171 #define CHK(c) do { if (!(c)) goto out; } while (0)¶int f(char *p, int k) { CHK(k); free(p); return 0; out: free(p); return -1; }
+D47 p36 #define FAIL() goto fail¶int f(char **out) { *out = malloc(8); if (bad()) FAIL(); return 0; fail: return -1; }
+D47 p37 #define CHK(c) do { if (!(c)) goto fail; } while (0)¶int f(char **out, int k) { *out = malloc(8); CHK(k); return 0; fail: return -1; }
+D47 n40 #define CHK(c) do { if (!(c)) goto fail; } while (0)¶int f(char **out, int k) { *out = malloc(8); CHK(k); return 0; fail: free(*out); return -1; }
+D47 n41 #define CHK(c) do { if (!(c)) goto fail; } while (0)¶int f(char **out, int k) { CHK(k); *out = malloc(8); return 0; fail: return -1; }
+D24 p175 #define AGAIN() do { if (more()) goto top; } while (0)¶void f(char *p) { top: free(p); AGAIN(); }
+D24 p176 #define CHK2(c, l) do { if (!(c)) goto l; } while (0)¶int f(char *p, int k) { free(p); CHK2(k, out); return 0; out: free(p); return -1; }
+D24 n172 #define CHK2(c, l) do { if (!(c)) goto l; } while (0)¶int f(char *p, int k) { free(p); CHK2(k, done); return 0; out: free(p); done: return -1; }
+D24 p177 #define BAIL goto out¶int f(char *p, int k) { if (k) { free(p); BAIL; } return 0; out: free(p); return -1; }
+D24 p178 #define CHK(c) do { if (!(c)) goto out; } while (0)¶#define CHK_POS(x) CHK((x) > 0)¶int f(char *p, int k) { free(p); CHK_POS(k); return 0; out: free(p); return -1; }
+D47 p38 #define CHK2(c, l) do { if (!(c)) goto l; } while (0)¶int f(char **out, int k) { *out = malloc(8); CHK2(k, fail); return 0; fail: return -1; }
+D24 p179 void f(char *p) { top: free(p); if (more()) goto top; }
+D24 n173 void f(char *p) { top: p = get(); free(p); if (more()) goto top; }
+D24 n174 #define AGAIN() do { if (more()) goto top; } while (0)¶void f(char *p) { top: p = get(); free(p); AGAIN(); }
+D47 p39 int f(char **out, int k) { goto go; fail: return -1; go: *out = malloc(8); if (k) goto fail; return 0; }
+D47 n42 int f(char **out, int k) { goto go; fail: return -1; go: if (k) goto fail; *out = malloc(8); return 0; }
+D29 n20 #include <stdlib.h>¶static void cf(char *c, unsigned n) { unsigned i; if (!c) return; for (i = 0; i < n; i++) c[i] = 0; free(c); }¶void f(unsigned n) { char *c = (char *)calloc(n, 1); cf(c, n); }
+D29 p20 #include <stdlib.h>¶static void cf(char *c, unsigned n) { unsigned i; if (!c) return; for (i = 0; i < n; i++) c[i] = 0; }¶void f(unsigned n) { char *c = (char *)calloc(n, 1); cf(c, n); }
+D40 p2 #include <string.h>¶void f(char *d, const char *s) { strncpy(d, s, sizeof d); }
+D40 n1 #include <string.h>¶void f(char *d, const char *s, unsigned n) { strncpy(d, s, n - 1); d[n - 1] = 0; }
+D40 n2 #include <string.h>¶void f(char *d, const char *s, unsigned n) { strncpy(d, s, n); d[n] = '\0'; }
+D40 n3 #include <string.h>¶void f(char *d, const char *s) { char b[16]; strncpy(b, s, sizeof b - 1); b[sizeof b - 1] = 0; (void)d; }
+D40 p3 #include <string.h>¶void f(const char *s) { char b[16]; strncpy(b, s, sizeof b); g(b); }
+D43 p2 char *strtok(char *, const char *);¶void f(char *buf) { char *t = strtok(buf, ","); g(t); }
+D43 n1 char *strtok_r(char *, const char *, char **);¶void f(char *buf) { char *sv; char *t = strtok_r(buf, ",", &sv); g(t); }
+D43 n2 void f(void) { /* strtok(x, y) is not reentrant */ }
+D43 n3 void f(void) { const char *m = "call strtok(a,b) here"; g(m); }
+D37 p2 #include <signal.h>¶#include <stdlib.h>¶static void h(int s) { (void)s; free(0); }¶void f(void) { signal(SIGTERM, h); }
+D37 p3 #include <signal.h>¶#include <string.h>¶static void h(int s) { (void)s; syslog(1, "x"); }¶void f(void) { struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_handler = h; sigaction(SIGTERM, &sa, 0); }
+D37 n2 #include <signal.h>¶static volatile int flag;¶static void h(int s) { flag = s; }¶void f(void) { signal(SIGINT, h); }
+D37 n3 #include <signal.h>¶#include <unistd.h>¶static void h(int s) { (void)s; write(2, "x", 1); _exit(1); }¶void f(void) { signal(SIGINT, h); }
+D51 n1 void f(void *c, int p) { if (JS_PromiseSettle(c, p, p, 0) < 0) return; }
+D51 n2 void f(void *c, int p) { int r = JS_PromiseSettle(c, p, p, 0); if (r) g(); }
+D51 n3 int f(void *c, int p) { return JS_PromiseSettle(c, p, p, 0); }
+D06 p4 int f(int a) { int x; if (x = a) return x; return 0; }
+D06 n1 int g(void); int f(void) { int x; if ((x = g()) != 0) return x; return 0; }
+D06 n2 int g(void); int f(void) { int x, n = 0; while ((x = g()) > 0) n += x; return n; }
+D06 p5 int g(void); int f(void) { int x; while (x = g()) { if (x == 3) break; } return x; }
+D17 p2 int f(void) { return 0; } // ends with */
+D17 n1 int f(void) { return 0; } // plain note
+D17 n2 /* block // with line marker */ int f(void) { return 0; }
+D33 p2 #include <unistd.h>¶void f(int fd, char *b) { read(fd, b, 4); }
+D33 p3 #include <sys/socket.h>¶void f(int s, char *b) { send(s, b, 4, 0); }
+D33 n1 #include <unistd.h>¶int f(int fd, char *b) { if (write(fd, b, 4) < 0) return -1; return 0; }
+D33 p4 #include <unistd.h>¶void f(int fd, char *b) { (void)write(fd, b, 4); }
+D33 n3 #include <unistd.h>¶long f(int fd, char *b) { long n = read(fd, b, 4); return n; }
+D35 p2 #include <netinet/in.h>¶void f(struct sockaddr_in *a, int p) { a->sin_port = p; }
+D35 p3 #include <netinet/in.h>¶void f(struct sockaddr_in6 *a, int p) { a->sin6_port = (unsigned short)p; }
+D35 n1 #include <netinet/in.h>¶void f(struct sockaddr_in *a, int p) { a->sin_port = htons(p); }
+D35 n2 #include <netinet/in.h>¶void f(struct sockaddr_in *a) { a->sin_port = 0; }
+D35 n3 #include <netinet/in.h>¶void f(struct sockaddr_in *a, int p) { a->sin_port = htobe16((unsigned short)p); }
+D41 p2 #include <stdio.h>¶void f(const char *s, char *b, int *n) { sscanf(s, "%d %s", n, b); }
+D41 n1 #include <stdio.h>¶void f(const char *s, char *b) { sscanf(s, "%15s", b); }
+D41 n2 #include <stdio.h>¶void f(const char *s) { sscanf(s, "%*s"); }
+D41 n3 #include <stdio.h>¶void f(const char *s, int *n) { sscanf(s, "%d", n); }
+D42 p20:core/dyn-x.c long f(const char *s) { return atol(s); }
+D42 p21:core/dyn-x.c double f(const char *s) { return atof(s); }
+D42 n1 #include <stdlib.h>¶long f(const char *s) { return strtol(s, 0, 10); }
+D42 n2 void f(void) { /* atoi(x) */ }
+D45 p2 int f(double d) { return (int)(d * 2.0); }
+D45 n1 #include <math.h>¶int f(double d) { return (int)lround(d * 2.0); }
+D45 p11 #include <math.h>¶int f(double d) { return (int)floor(d); }
+D45 n3 int f(int a, int b) { return (int)(a * b); }
+D45 n10 #include <math.h>¶int f(double d) { if (!(d > -1e9 && d < 1e9)) return 0; return (int)floor(d); }
+D45 n11 #include <math.h>¶int f(double d) { return d >= -1e9 && d <= 1e9 ? (int)floor(d) : 0; }
+D45 p10 #include <math.h>¶int f(double d, double e) { if (e > 1.0) return 0; return (int)floor(d); }
+D45 n12 #include <math.h>¶int f(double t) { return (int)fmod(floor(t * 8), 8); }
+D45 n13 #include <math.h>¶unsigned char f(float v) { float c = fminf(fmaxf(v, 0.0f), 1.0f); return (unsigned char)(c * 255.0f + 0.5f); }
+D45 p12 #include <math.h>¶unsigned char f(float v) { float c = v * 2.0f; return (unsigned char)(c * 255.0f + 0.5f); }
+D45 p13 #include <math.h>¶int f(double t) { return (int)fmod(floor(t * 8), t); }
