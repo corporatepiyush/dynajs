@@ -1,0 +1,268 @@
+# docker/compose.interop.yml: isolated loopback services for real-peer interop tests.
+# Started and torn down by docker/interop-test.sh (docker compose / podman compose).
+
+services:
+  postgres:
+    image: postgres:19-alpine
+    environment:
+      POSTGRES_USER: dyna
+      POSTGRES_PASSWORD: dyna
+      POSTGRES_DB: dyna
+    ports:
+      - "127.0.0.1:${DYNA_INTEROP_PG_PORT:-15432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dyna -d dyna"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:8-alpine
+    ports:
+      - "127.0.0.1:${DYNA_INTEROP_REDIS_PORT:-16379}:6379"
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  minio:
+    image: minio/minio:latest
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: dynakey
+      MINIO_ROOT_PASSWORD: dynasecret123
+    ports:
+      - "127.0.0.1:${DYNA_INTEROP_MINIO_PORT:-19000}:9000"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9000/minio/health/live || mc ready local"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  openssh:
+    image: alpine:latest
+    volumes:
+      - "${DYNA_INTEROP_SSH_PUBKEY:-/dev/null}:/tmp/client_key.pub:ro"
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        apk add --no-cache openssh-server openssh-sftp-server >/dev/null
+        adduser -D -s /bin/sh dyna
+        sed -i 's/^dyna:!/dyna:*/' /etc/shadow
+        mkdir -p /home/dyna/.ssh /etc/ssh /run/sshd
+        cp /tmp/client_key.pub /home/dyna/.ssh/authorized_keys
+        chown -R dyna:dyna /home/dyna/.ssh
+        chmod 700 /home/dyna/.ssh
+        chmod 600 /home/dyna/.ssh/authorized_keys
+        ssh-keygen -t ed25519 -f /etc/ssh/ssh_host_ed25519_key -N "" >/dev/null
+        cat >/etc/ssh/sshd_config <<'SSHD'
+        Port 22
+        ListenAddress 0.0.0.0
+        HostKey /etc/ssh/ssh_host_ed25519_key
+        PubkeyAuthentication yes
+        PasswordAuthentication no
+        KbdInteractiveAuthentication no
+        PermitRootLogin no
+        AllowUsers dyna
+        AllowTcpForwarding yes
+        Subsystem sftp /usr/lib/ssh/sftp-server
+        SSHD
+        exec /usr/sbin/sshd -D -e
+    ports:
+      - "127.0.0.1:${DYNA_INTEROP_SSH_PORT:-12222}:22"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 22"]
+      interval: 1s
+      timeout: 3s
+      retries: 40
+
+  node-peer:
+    image: node:26-alpine
+    command:
+      - node
+      - -e
+      - |
+        const http = require("http");
+        const crypto = require("crypto");
+
+        function wsFrame(opcode, payload) {
+          const buf = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
+          const len = buf.length;
+          let hdr;
+          if (len < 126) {
+            hdr = Buffer.from([0x80 | opcode, len]);
+          } else if (len < 65536) {
+            hdr = Buffer.alloc(4);
+            hdr[0] = 0x80 | opcode;
+            hdr[1] = 126;
+            hdr.writeUInt16BE(len, 2);
+          } else {
+            hdr = Buffer.alloc(10);
+            hdr[0] = 0x80 | opcode;
+            hdr[1] = 127;
+            hdr.writeBigUInt64BE(BigInt(len), 2);
+          }
+          return Buffer.concat([hdr, buf]);
+        }
+
+        const srv = http.createServer((req, res) => {
+          const url = new URL(req.url, "http://127.0.0.1:8080");
+          if (url.pathname === "/health") {
+            res.writeHead(200, { "Content-Type": "text/plain" });
+            res.end("ok");
+            return;
+          }
+          if (url.pathname === "/chunked") {
+            res.writeHead(200, { "Content-Type": "text/plain", "Transfer-Encoding": "chunked" });
+            res.write("chunk-1:");
+            res.write("chunk-2:");
+            res.end("chunk-3");
+            return;
+          }
+          if (url.pathname === "/echo") {
+            const parts = [];
+            req.on("data", (c) => parts.push(c));
+            req.on("end", () => {
+              const body = Buffer.concat(parts).toString("utf8");
+              res.writeHead(200, {
+                "Content-Type": "application/json",
+                "X-Peer": "node-22",
+              });
+              res.end(JSON.stringify({
+                method: req.method,
+                path: url.pathname,
+                query: Object.fromEntries(url.searchParams.entries()),
+                headers: req.headers,
+                body,
+              }));
+            });
+            return;
+          }
+          res.writeHead(404, { "Content-Type": "text/plain" });
+          res.end("not found");
+        });
+
+        srv.on("upgrade", (req, socket) => {
+          const key = req.headers["sec-websocket-key"];
+          if (!key) { socket.destroy(); return; }
+          const accept = crypto
+            .createHash("sha1")
+            .update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+            .digest("base64");
+          socket.write(
+            "HTTP/1.1 101 Switching Protocols\r\n" +
+            "Upgrade: websocket\r\n" +
+            "Connection: Upgrade\r\n" +
+            "Sec-WebSocket-Accept: " + accept + "\r\n\r\n"
+          );
+          let buf = Buffer.alloc(0);
+          socket.on("data", (chunk) => {
+            buf = Buffer.concat([buf, chunk]);
+            while (buf.length >= 2) {
+              const b0 = buf[0], b1 = buf[1];
+              const opcode = b0 & 0x0f;
+              const masked = (b1 & 0x80) !== 0;
+              let len = b1 & 0x7f;
+              let off = 2;
+              if (len === 126) {
+                if (buf.length < 4) return;
+                len = buf.readUInt16BE(2);
+                off = 4;
+              } else if (len === 127) {
+                if (buf.length < 10) return;
+                len = Number(buf.readBigUInt64BE(2));
+                off = 10;
+              }
+              const need = off + (masked ? 4 : 0) + len;
+              if (buf.length < need) return;
+              let payload = buf.subarray(off + (masked ? 4 : 0), need);
+              if (masked) {
+                const mask = buf.subarray(off, off + 4);
+                const unmasked = Buffer.alloc(len);
+                for (let i = 0; i < len; i++) unmasked[i] = payload[i] ^ mask[i & 3];
+                payload = unmasked;
+              }
+              buf = buf.subarray(need);
+              if (opcode === 0x8) {
+                socket.write(wsFrame(0x8, payload.subarray(0, 2)));
+                socket.end();
+                return;
+              } else if (opcode === 0x9) {
+                socket.write(wsFrame(0xA, payload));
+              } else if (opcode === 0x1 || opcode === 0x2) {
+                socket.write(wsFrame(opcode, payload));
+              }
+            }
+          });
+        });
+
+        srv.listen(8080, "0.0.0.0", () => console.log("node-peer listening on 8080"));
+    ports:
+      - "127.0.0.1:${DYNA_INTEROP_HTTP_PORT:-18080}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health | grep -q ok"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  mysql:
+    image: mysql:9
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_USER: dyna
+      MYSQL_PASSWORD: dyna
+      MYSQL_DATABASE: dyna
+    ports:
+      - "127.0.0.1:${DYNA_INTEROP_MYSQL_PORT:-13306}:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -udyna -pdyna --silent"]
+      interval: 2s
+      timeout: 5s
+      retries: 45
+
+  nats:
+    image: nats:latest
+    command: ["-p", "4222", "-m", "8222"]
+    ports:
+      - "127.0.0.1:${DYNA_INTEROP_NATS_PORT:-14222}:4222"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8222/healthz || exit 0"]
+      interval: 1s
+      timeout: 3s
+      retries: 20
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    command:
+      - /bin/sh
+      - -c
+      - |
+        printf "listener 1883 0.0.0.0\nallow_anonymous true\n" > /tmp/mosquitto.conf
+        exec mosquitto -c /tmp/mosquitto.conf
+    ports:
+      - "127.0.0.1:${DYNA_INTEROP_MQTT_PORT:-11883}:1883"
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_pub -h 127.0.0.1 -p 1883 -t health/check -m ok"]
+      interval: 1s
+      timeout: 3s
+      retries: 20
+
+  greenmail:
+    image: greenmail/standalone:latest
+    ports:
+      - "127.0.0.1:${DYNA_INTEROP_SMTP_PORT:-13025}:3025"
+      - "127.0.0.1:${DYNA_INTEROP_IMAP_PORT:-13143}:3143"
+      - "127.0.0.1:${DYNA_INTEROP_POP3_PORT:-13110}:3110"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/3025 && read -r line <&3 && [[ \"$line\" == 220* ]]"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  otel-collector:
+    image: otel/opentelemetry-collector:latest
+    ports:
+      - "127.0.0.1:${DYNA_INTEROP_OTEL_PORT:-14318}:4318"

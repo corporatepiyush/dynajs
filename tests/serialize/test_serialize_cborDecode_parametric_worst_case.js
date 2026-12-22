@@ -1,0 +1,18 @@
+// covers: contract dyna:serialize.cborDecode -- parsers on generated valid, damaged and unstructured input, built in batches
+import { suite } from "../lib/kit.js";
+import { sanScale } from "../lib/parametric.js";
+import { parserCase, NUM, cat, depth, le, len, rbytes, u } from "../lib/grammar.js";
+import * as S from "dyna:serialize";
+
+const t = suite("serialize-parsers-worst-case-cborDecode");
+
+// input grammars
+const decimal128 = (r) => r.pick(["", "-", "+"]) + r.pick([NUM(r), "1".repeat(r.pick([1, 33, 34, 35])), "0." + "0".repeat(r.int(40)) + "1", "Infinity", "NaN", "inf"]) + r.pick(["", "E" + (r.int(13000) - 6500), "e+6111", "E6112", "E-6176", "E-6177"]);
+const msgpack = (r, d = 0) => (r.bool(300) ? cat(new Array(depth(r, 256)).fill(0x91), [0]) : cat(d > 3 || r.bool() ? r.pick([() => [r.int(256)], () => [0xc0], () => [0xc2 + r.int(2)], () => [0xca, ...u(r.u32(), 4)], () => [0xcb, ...u(r.u32(), 4), ...u(r.u32(), 4)], () => [0xcc + r.int(4), ...u(r.u32(), 8).slice(0, 1 << r.int(4))], () => [0xd0 + r.int(4), ...u(r.u32(), 8)], () => cat([0xa0 + r.int(8)], rbytes(r, r.int(8))), () => [r.pick([0xd9, 0xda, 0xdb, 0xc4, 0xc5, 0xc6]), ...u(len(r), r.pick([1, 2, 4])), ...rbytes(r, r.int(6))], () => [0xd4 + r.int(5), r.int(256), ...rbytes(r, r.int(17))], () => [0xd6, 0xff, ...u(r.u32(), 4)], () => [0xc1]])() : r.bool() ? cat([0x90 + 3], msgpack(r, d + 1), msgpack(r, d + 1), msgpack(r, d + 1)) : r.bool() ? cat([0x82, 0xa1, 0x61], msgpack(r, d + 1), [0xa1, 0x62 - r.int(2)], msgpack(r, d + 1)) : [r.pick([0xdc, 0xdd, 0xde, 0xdf]), ...u(len(r), r.pick([2, 4]))]));
+const cborHead = (major, v) => (v < 24 ? [(major << 5) | v] : v < 256 ? [(major << 5) | 24, v] : v < 65536 ? [(major << 5) | 25, ...u(v, 2)] : [(major << 5) | 26, ...u(v, 4)]);
+const cbor = (r, d = 0) => (r.bool(300) ? cat(new Array(depth(r, 256)).fill(r.pick([0x81, 0x9f, 0xc1])), [0]) : cat(d > 3 || r.bool() ? r.pick([() => cborHead(r.int(2), len(r)), () => [0x1b + 0x20 * r.int(2), ...u(r.u32(), 4), ...u(r.u32(), 4)], () => cat(cborHead(2 + r.int(2), 4), rbytes(r, 4)), () => cborHead(2 + r.int(4), len(r)), () => [0xf4 + r.int(4)], () => [0xf9, ...rbytes(r, 2)], () => [0xfa, ...rbytes(r, 4)], () => [0xfb, ...rbytes(r, 8)], () => [r.pick([0x1c, 0x1f, 0xff, 0xf8, 0xfc]), r.int(256)], () => cat([0xc0 + r.int(8)], cbor(r, 4))])() : r.pick([() => cat([0x83], cbor(r, d + 1), cbor(r, d + 1), cbor(r, d + 1)), () => cat([0xa2, 0x61, 0x61], cbor(r, d + 1), [0x61, 0x62 - r.int(2)], cbor(r, d + 1)), () => cat([0x9f], cbor(r, d + 1), [0xff]), () => cat([0xbf, 0x61, 0x61], cbor(r, d + 1), [0xff]), () => cat([0x7f, 0x61, 0x61, 0xff]), () => cat([0xd8, r.pick([1, 2, 3, 28, 29, 55799 & 255])], cbor(r, d + 1))])()));
+const bson = (r, d = 0) => { const body = cat(...r.times(r.int(4), (i) => { const name = cat(r.pick(["a", "b", "__proto__", "", "é", String(i)]), [0]); return r.pick([() => cat([1], name, rbytes(r, 8)), () => cat([2], name, le(3, 4), "ab", [0]), () => cat([d > 2 ? 10 : 3], name, d > 2 ? [] : bson(r, d + 1)), () => cat([d > 2 ? 10 : 4], name, d > 2 ? [] : bson(r, d + 1)), () => cat([5], name, le(3, 4), [r.int(256)], rbytes(r, 3)), () => cat([7], name, rbytes(r, 12)), () => cat([8], name, [r.int(3)]), () => cat([9], name, rbytes(r, 8)), () => cat([10], name), () => cat([11], name, "a+", [0], "imx", [0]), () => cat([13], name, le(2, 4), "x", [0]), () => cat([16], name, rbytes(r, 4)), () => cat([17], name, rbytes(r, 8)), () => cat([18], name, rbytes(r, 8)), () => cat([19], name, rbytes(r, 16)), () => cat([r.pick([255, 127])], name), () => cat([r.int(256)], name, le(len(r), 4))])(); })); return cat(le(body.length + 5, 4), body, [0]); };
+
+parserCase(t, "serialize.cborDecode", "bytes", sanScale(50000, 5000), 1000, cbor, (v) => S.cborDecode(v));
+
+await t.run();

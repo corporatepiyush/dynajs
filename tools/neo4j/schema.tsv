@@ -1,0 +1,61 @@
+source	kind	name	properties
+ts	node	Ast	fid:long,pre:long,post:long,depth:int,role,i:int,line:int,col:int,name,op,path
+ts	node	Module	cgid:long,name,nFiles:long,nSymbols:long
+ts	node	File	path,module,lang,ext,lines:long,isTest:boolean,isGenerated:boolean
+ts	node	Symbol	ID:long,Name,Kind,FileID:long,ModuleID:long,LineStart:long,LineEnd:long,Sloc:long,IsStatic:long,IsInline:long,IsPublic:long,IsTest:long
+ts	node	Symbol	IsEntrypoint:long,IsGenerated:long,IsVariadic:long,NParams:long,Cyclomatic:long,NBranches:long,NLoops:long,NSwitch:long,NGotos:long,NLabels:long,NReturns:long,RetNull:long
+ts	node	Symbol	RetNeg:long,RetZero:long,NErrno:long,NCalls:long,NFnptrCalls:long,NRestrict:long,NVariadicFmt:long,NEpoll:long,NUring:long,NKqueue:long,NLockAcquire:long,NLockRelease:long
+ts	node	Symbol	NMemcpy:long,NLocals:long,ReturnType,Signature,FanIn:long,FanOut:long,IsRecursive:long,NUnresolvedCalls:long,NExternalCalls:long,NMacroCalls:long,NGlobalWrite:long,NMemory:long
+ts	node	Symbol	NIO:long,NStdio:long,NExec:long,NLibm:long,NInteger:long,NConcurrency:long,NReentrancy:long,NAlloc:long,NFree:long,path,module
+ts	node	Global	FileID:long,Name,Line:long,IsStatic:long,IsExtern:long,IsConst:long,IsVolatile:long,IsAtomic:long,IsArray:long,PtrDepth:long,HasInit:long,ModuleID:long
+ts	node	Decl	FileID:long,Name,Line:long
+ts	node	Import	FileID:long,Target,Kind,Line:long,IsRelative:long,IsExternal:long,HasTargetID:boolean,TargetID:long
+ts	node	Hazard	SymbolID:long,Pattern,Category,N:long
+ts	node	AddrTaken	Name,Line:long,Kind,SymbolID:long,HasSym:boolean,FileID:long
+ts	node	Param	SymbolID:long,Pos:long,Name,HasName:boolean,Type,IsVariadic:long,IsRef:long
+ts	node	Local	SymbolID:long,Line:long,Name,IsConst:long,HasInit:long,Ordinal:long
+ts	node	Alloc	SymbolID:long,FileID:long,Fn,SizeExpr,Line:long
+ts	node	Memop	SymbolID:long,FileID:long,Fn,Dst,Src,SizeArg,SizeBuf,DstTail,Line:long
+ts	node	Lock	SymbolID:long,FileID:long,Name,Line:long
+ts	node	ApiUse	SymbolID:long,FileID:long,NS,Fn,Line:long
+ts	node	Secret	SymbolID:long,HasSym:boolean,FileID:long,Value,Line:long
+ts	node	Cfg	FileID:long,Directive,Expr,Line:long,IsConfig:long
+ts	node	Exit	fid:long
+ts	label	Ast + one kind label per node (FuncDef Call Ident Member Assign Binary Unary Update Pointer Index Ternary Cast NumLit StrLit CharLit Sizeof SizeofT For While Do If Switch Case Return Break Continue Goto Label Block ExprStmt VarDecl ParamDecl FieldDecl TypeId FieldId PrimType StmtId Unit Error; any other parser node kind in CamelCase)	
+ts	label	Stmt (statements), Loop (For While Do), Inner (loop with no loop inside)	
+ts	note	Ast	fid = Symbol.ID of the enclosing function (null at file scope); pre/post = preorder interval inside the file; depth; role = field name of the child in its parent (arg for call arguments); i = ordinal among emitted siblings; comments and parenthesized_expression are not nodes; name capped at 4096 bytes; path only on FuncDef Call For While Do Goto Label
+ts	note	FLOW	statement-level CFG per function: If/While/For/Do carry when=true|false, Switch when=case|default; Return goes to the Exit node; goto goes to its label; ENTRY from the Symbol to the first statement; no short-circuit, ?: or noreturn edges; GNU nested function bodies are not in the CFG
+ts	rel	ARG (Ast->Ast)	i:int
+ts	rel	AST (File->Ast)	
+ts	rel	BODY (Symbol->Ast)	
+ts	rel	CALLS (Symbol->Symbol)	n:long,ns:long,sameFile:long,sameModule:long
+ts	rel	CHILD (Ast->Ast)	
+ts	rel	CONTAINS (Module->File)	
+ts	rel	DEFINES (File->Symbol)	
+ts	rel	DOES (Ast->Ast)	
+ts	rel	ENTRY (Symbol->Ast)	
+ts	rel	ENTRY (Symbol->Exit)	
+ts	rel	FLOW (Ast->Ast)	when
+ts	rel	FLOW (Ast->Exit)	when
+ts	rel	HAS (File->Cfg)	
+ts	rel	HAS (File->Decl)	
+ts	rel	HAS (File->Global)	
+ts	rel	HAS (File->Import)	
+ts	rel	HAS (Symbol->AddrTaken)	
+ts	rel	HAS (Symbol->Alloc)	
+ts	rel	HAS (Symbol->ApiUse)	
+ts	rel	HAS (Symbol->Hazard)	
+ts	rel	HAS (Symbol->Local)	
+ts	rel	HAS (Symbol->Lock)	
+ts	rel	HAS (Symbol->Memop)	
+ts	rel	HAS (Symbol->Param)	
+ts	rel	HAS (Symbol->Secret)	
+ts	rel	INCLUDES (File->File)	line:long
+ts	rel	LBODY (Ast->Ast)	
+ts	rel	LCOND (Ast->Ast)	
+ts	rel	REFERS (Ast->Ast)	rw
+ts	rel	TARGET (Ast->Symbol)	
+ts-derived	rel	MOD_CALLS (Module->Module)	n:long
+ts-derived	node	Symbol	direct:long,x0:long,x1:long,x2:long,x3:long
+ts-derived	label	Acq, Rel (statements calling a mutex lock / unlock, through DOES)	
+ts	not-built	Layout, StructSize (need a compiler); Field, EnumMember, Attr, Literal, Macro, EvOp, Reach, Unresolved tables	
