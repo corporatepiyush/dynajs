@@ -1,0 +1,30 @@
+CREATE CONSTRAINT ts_sym_ID IF NOT EXISTS FOR (n:Symbol) REQUIRE n.ID IS UNIQUE;
+CREATE CONSTRAINT ts_file_path IF NOT EXISTS FOR (n:File) REQUIRE n.path IS UNIQUE;
+CREATE CONSTRAINT ts_module_cgid IF NOT EXISTS FOR (n:Module) REQUIRE n.cgid IS UNIQUE;
+CREATE INDEX ts_sym_name IF NOT EXISTS FOR (n:Symbol) ON (n.Name);
+CREATE INDEX ts_sym_module IF NOT EXISTS FOR (n:Symbol) ON (n.ModuleID);
+CREATE INDEX ts_global_module IF NOT EXISTS FOR (n:Global) ON (n.ModuleID);
+CREATE INDEX ts_funcdef_fid IF NOT EXISTS FOR (n:FuncDef) ON (n.fid);
+CREATE INDEX ts_call_fid_pre IF NOT EXISTS FOR (n:Call) ON (n.fid, n.pre);
+CREATE INDEX ts_call_name IF NOT EXISTS FOR (n:Call) ON (n.name);
+CREATE INDEX ts_loop_fid_pre IF NOT EXISTS FOR (n:Loop) ON (n.fid, n.pre);
+CREATE INDEX ts_goto_fid_pre IF NOT EXISTS FOR (n:Goto) ON (n.fid, n.pre);
+CREATE INDEX ts_label_fid_name IF NOT EXISTS FOR (n:Label) ON (n.fid, n.name);
+CREATE INDEX ts_ident_fid_name IF NOT EXISTS FOR (n:Ident) ON (n.fid, n.name);
+CREATE INDEX ts_binary_fid_pre IF NOT EXISTS FOR (n:Binary) ON (n.fid, n.pre);
+CREATE INDEX ts_assign_fid_pre IF NOT EXISTS FOR (n:Assign) ON (n.fid, n.pre);
+CREATE INDEX ts_addr_name IF NOT EXISTS FOR (n:AddrTaken) ON (n.Name);
+CREATE INDEX ts_hz_pat IF NOT EXISTS FOR (n:Hazard) ON (n.Pattern);
+CREATE INDEX ts_hz_cat IF NOT EXISTS FOR (n:Hazard) ON (n.Category);
+CREATE INDEX ts_decl_name IF NOT EXISTS FOR (n:Decl) ON (n.Name);
+CREATE INDEX ts_memop_fn IF NOT EXISTS FOR (n:Memop) ON (n.Fn);
+CALL db.awaitIndexes(600);
+MATCH (s:Symbol)-[c:CALLS]->(t:Symbol), (a:Module {cgid: s.ModuleID}), (b:Module {cgid: t.ModuleID}) WHERE a <> b
+WITH a, b, count(c) AS n MERGE (a)-[r:MOD_CALLS]->(b) SET r.n = n;
+MATCH (s:Symbol) OPTIONAL MATCH (s)-[:HAS]->(h:Hazard {Category: "alloc"}) WHERE h.Pattern <> "free" AND NOT toLower(h.Pattern) ENDS WITH "free"
+WITH s, sum(coalesce(h.N, 0)) AS d SET s.direct = d, s.x0 = d;
+MATCH (s:Symbol) OPTIONAL MATCH (s)-[c:CALLS]->(t) WITH s, sum(c.ns * t.x0) AS v SET s.x1 = v;
+MATCH (s:Symbol) OPTIONAL MATCH (s)-[c:CALLS]->(t) WITH s, sum(c.ns * t.x1) AS v SET s.x2 = v;
+MATCH (s:Symbol) OPTIONAL MATCH (s)-[c:CALLS]->(t) WITH s, sum(c.ns * t.x2) AS v SET s.x3 = v;
+MATCH (s:Stmt)-[:DOES]->(c:Call) WHERE c.name IN ["pthread_mutex_lock", "dyn_mutex_lock"] SET s:Acq;
+MATCH (s:Stmt)-[:DOES]->(c:Call) WHERE c.name IN ["pthread_mutex_unlock", "dyn_mutex_unlock"] SET s:Rel;

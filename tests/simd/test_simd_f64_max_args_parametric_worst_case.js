@@ -1,0 +1,8 @@
+// covers: dyna:simd.f64Max
+import { suite } from "../lib/kit.js";
+import { hostile } from "../lib/damage.js";
+import * as M from "dyna:simd";
+
+const D = (n) => Float64Array.from({ length: n }, (_, i) => ((i % 9) - 4) / 2);
+
+await hostile(suite("simd-f64-max-args-worst-case"), M.f64Max, () => [D(19)]);

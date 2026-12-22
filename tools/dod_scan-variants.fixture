@@ -1,0 +1,408 @@
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <pthread.h>
+#include <math.h>
+#include <regex.h>
+#include <sys/mman.h>
+#include <sys/uio.h>
+void use(void*);
+void use_i(int);
+void* xmalloc(size_t);
+void xfree(void*);
+void obj_free(void*);
+typedef struct { int n; int* v; } Vec;
+void vec_push(Vec*, int);
+void buf_append(Vec*, const char*, int);
+void sb_putc(Vec*, int);
+void thing_die(const char*);
+void log_fatal(const char*);
+
+void v_alloc_churn__p1(int n) { for (int i = 0; i < n; i++) { char* t = malloc(8); use(t); free(t); } }
+void v_alloc_churn__p2(const char** s, int n) { int i = 0; while (i < n) { char* t = strdup(s[i++]); use(t); free(t); } }
+void v_alloc_churn__p3(int n) { do { int* t = calloc(4, 4); use(t); free(t); } while (--n > 0); }
+void v_alloc_churn__p4(int n) { for (int i = 0; i < n; i++) { void* t = xmalloc(8); use(t); xfree(t); } }
+void v_alloc_churn__n1(int n) { char* t = malloc(8); for (int i = 0; i < n; i++) use(t); free(t); }
+void v_alloc_in_loop__p1(void** o, int n) { for (int i = 0; i < n; i++) o[i] = malloc(8); }
+void v_alloc_in_loop__p2(char** o, const char** s, int n) { int i = 0; while (i < n) { o[i] = strndup(s[i], 4); i++; } }
+void v_alloc_in_loop__p3(int** p, int n) { for (int i = 0; i < n; i++) *p = realloc(*p, (size_t)(i + 1) * 4); }
+void v_alloc_in_loop__n1(void** o, int n) { char* b = malloc((size_t)n * 8); for (int i = 0; i < n; i++) o[i] = b + i * 8; }
+void v_push_per_element__p1(Vec* v, int n) { for (int i = 0; i < n; i++) vec_push(v, i); }
+void v_push_per_element__p2(Vec* v, const char* s, int n) { for (int i = 0; i < n; i++) buf_append(v, s + i, 1); }
+void v_push_per_element__p3(Vec* v, const char* s) { while (*s) sb_putc(v, *s++); }
+void v_smallcpy_blocks_vec__p1(char* d, const int* s, int n) { for (int i = 0; i < n; i++) { memcpy(d + 4 * s[i], &s[i], 4); use_i(i); } }
+void v_libm_in_loop__p1(double* a, int n) { for (int i = 0; i < n; i++) { a[i] = sin(a[i]); use_i(i); } }
+void v_libm_in_loop__p2(float* a, int n) { for (int i = 0; i < n; i++) { a[i] = expf(a[i]); use_i(i); } }
+void v_libm_in_loop__p3(double* a, int n) { int i = 0; while (i < n) { a[i] = log(a[i]); use_i(i); i++; } }
+typedef int (*binop)(int);
+struct Ops { int (*fn)(int); };
+void v_indirect_call_in_loop__p1(struct Ops* o, int* a, int n) { for (int i = 0; i < n; i++) a[i] = o->fn(a[i]); }
+void v_indirect_call_in_loop__p2(int (*f)(int), int* a, int n) { for (int i = 0; i < n; i++) a[i] = (*f)(a[i]); }
+void v_indirect_call_in_loop__p3(int (*f)(int), int* a, int n) { for (int i = 0; i < n; i++) a[i] = f(a[i]); }
+void v_indirect_call_in_loop__p4(binop f, int* a, int n) { for (int i = 0; i < n; i++) a[i] = f(a[i]); }
+void v_indirect_call_in_loop__p5(binop* tab, int* a, int n) { for (int i = 0; i < n; i++) a[i] = tab[a[i] & 3](a[i]); }
+static int dbl_i(int x) { return x * 2; }
+void v_indirect_call_in_loop__n1(int* a, int n) { for (int i = 0; i < n; i++) a[i] = dbl_i(a[i]); }
+struct Hdr { int n; int* a; };
+void v_bound_reload__p1(struct Hdr* h) { for (int i = 0; i < h->n; i++) { h->a[i] = 0; use_i(i); } }
+void v_bound_reload__p2(const int* np, int* a) { for (int i = 0; i < *np; i++) { a[i] = 0; use_i(i); } }
+void v_bound_reload__p3(struct Hdr* h, int* o) { int i = 0; while (i < h->n) { o[i] = i; use_i(i); i++; } }
+void v_bound_reload__n1(struct Hdr* h) { int n = h->n; for (int i = 0; i < n; i++) use_i(i); }
+void v_call_in_bound__p1(const char* s) { for (size_t i = 0; i < strlen(s); i++) use_i(s[i]); }
+int count_of(const void*);
+void v_call_in_bound__p2(const void* c) { for (int i = 0; i < count_of(c); i++) use_i(i); }
+void v_call_in_bound__p3(const char* s) { size_t i = 0; while (i < strlen(s)) use_i(s[i++]); }
+void v_call_in_bound__n1(const char* s) { size_t n = strlen(s); for (size_t i = 0; i < n; i++) use_i(s[i]); }
+void v_invariant_branch__p1(int* a, int n, int mode) { for (int i = 0; i < n; i++) { if (mode) a[i] = 1; else a[i] = 2; } }
+void v_invariant_branch__p2(int* a, int n, int mode) { for (int i = 0; i < n; i++) a[i] = mode == 2 ? a[i] + 1 : a[i] - 1; }
+void v_invariant_branch__p3(int* a, int n, const struct Hdr* h) { for (int i = 0; i < n; i++) { if (h->n > 0) a[i]++; } }
+void v_invariant_branch__n1(int* a, int n) { for (int i = 0; i < n; i++) { if (a[i]) a[i] = 1; } }
+void v_cold_in_loop__p1(const int* a, int n) { for (int i = 0; i < n; i++) { if (a[i] < 0) abort(); } }
+void v_cold_in_loop__p2(const int* a, int n) { for (int i = 0; i < n; i++) if (a[i] < 0) thing_die("x"); }
+void v_cold_in_loop__p3(const int* a, int n) { for (int i = 0; i < n; i++) if (a[i] < 0) { log_fatal("x"); return; } }
+void v_modulo_in_loop__p1(int* a, int n, int m) { for (int i = 0; i < n; i++) a[i] = i % m; }
+void v_modulo_in_loop__p2(int* a, int n) { for (int i = 0; i < n; i++) a[i] %= 1000; }
+void v_modulo_in_loop__p3(unsigned* a, int n, const struct Hdr* h) { for (int i = 0; i < n; i++) a[i] = a[i] % (unsigned)h->n; }
+void v_modulo_in_loop__n1(unsigned* a, int n) { for (int i = 0; i < n; i++) a[i] %= 64; }
+void v_div_in_loop__p1(int* a, int n, int d) { for (int i = 0; i < n; i++) a[i] = a[i] / d; }
+void v_div_in_loop__p2(int* a, int n, int d) { for (int i = 0; i < n; i++) a[i] /= d; }
+void v_div_in_loop__p3(double* a, int n, const struct Hdr* h) { for (int i = 0; i < n; i++) a[i] = a[i] / h->n; }
+void v_div_in_loop__n1(int* a, int n) { for (int i = 0; i < n; i++) a[i] = a[i] / 8; }
+void v_non_unit_stride__p1(int* a, const int* b, int n, int k) { for (int i = 0; i < n; i++) a[i] = b[i * k]; }
+void v_non_unit_stride__p2(int* a, const int* b, int n) { for (int i = 0; i < n; i++) a[i] = b[4 * i]; }
+void v_non_unit_stride__p3(int* a, const int* b, int n) { for (int i = 0; i < n; i += 16) a[i / 16] = b[i]; }
+void v_non_unit_stride__n1(int* a, const int* b, int n) { for (int i = 0; i < n; i++) a[i] = b[i + 1]; }
+struct Acc { long total; struct { long sum; } *st; };
+void v_accum_through_pointer__p1(struct Acc* s, const int* a, int n) { for (int i = 0; i < n; i++) s->total += a[i]; }
+void v_accum_through_pointer__p2(long* total, const int* a, int n) { for (int i = 0; i < n; i++) *total += a[i]; }
+void v_accum_through_pointer__p3(struct Acc* s, const int* a, int n) { for (int i = 0; i < n; i++) s->total = s->total + a[i]; }
+void v_accum_through_pointer__n1(long* out, const int* a, int n) { long t = 0; for (int i = 0; i < n; i++) t += a[i]; *out = t; }
+void v_deep_chain__p1(struct Acc* s, const int* a, int n) { for (int i = 0; i < n; i++) s->st->sum = a[i]; }
+void v_deep_chain__p2(struct Acc** s, const int* a, int n) { for (int i = 0; i < n; i++) (*s)->st->sum += a[i]; }
+long v_transform_and_reduce__p1(long* o, const long* a, int n) { long s = 0; for (int i = 0; i < n; i++) { o[i] = a[i] * 2; s += o[i]; } return s; }
+long v_transform_and_reduce__p2(long* o, const long* a, int n) { long m = 0; for (int i = 0; i < n; i++) { o[i] = a[i] + 1; m = a[i] > m ? a[i] : m; } return m; }
+void v_loop_fission__p1(float* o, const float* a, const float* x, int n) { for (int i = 0; i < n; i++) { o[i] = a[i] * 2.0f + 1.0f; use_i((int)x[i]); } }
+void v_loop_fusion__p1(float* a, const float* b, float* c, int n) { for (int i = 0; i < n; i++) { a[i] = b[i] * 2.0f; } for (int i = 0; i < n; i++) { c[i] = b[i] + 1.0f; } }
+void v_loop_fusion__p2(float* a, const float* b, float* c, int n) { int i; for (i = 0; i < n; ++i) a[i] = b[i]; for (i = 0; i < n; ++i) c[i] = b[i]; }
+float v_loop_interchange__p1(float a[][1024], int n) { float t = 0; for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) t += a[j][i]; return t; }
+void v_loop_interchange__p2(double* a, int n) { for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) a[j * n + i] *= 2; }
+void v_loop_interchange__n1(double* a, int n) { for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) a[i * n + j] *= 2; }
+void v_cache_tiling__p1(float b[][1024], float a[][1024], int n) { for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) b[j][i] = a[i][j]; }
+void v_cache_tiling__p2(float* b, const float* a, int n) { for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) b[j * n + i] = a[i * n + j]; }
+struct Ev { int kind; int type; float v; };
+void ka(float); void kb(float); void kc(float);
+void v_kind_dispatch__p1(const struct Ev* e, int n) { for (int i = 0; i < n; i++) { switch (e[i].kind) { case 0: ka(e[i].v); break; case 1: kb(e[i].v); break; case 2: kc(e[i].v); break; } } }
+void v_kind_dispatch__p2(const struct Ev* e, const struct Ev* end) { for (; e < end; e++) { switch (e->type) { case 0: ka(e->v); break; case 1: kb(e->v); break; case 2: kc(e->v); break; } } }
+void v_kind_dispatch__p3(const struct Ev* e, int n) { for (int i = 0; i < n; i++) { if (e[i].kind == 0) ka(e[i].v); else if (e[i].kind == 1) kb(e[i].v); else if (e[i].kind == 2) kc(e[i].v); } }
+void v_kind_dispatch__p4(const struct Ev** e, int n) { int i = 0; while (i < n) { const struct Ev* x = e[i++]; switch (x->kind) { case 0: ka(x->v); break; case 1: kb(x->v); break; case 2: kc(x->v); break; } } }
+struct Ent { int active; float x, vx; };
+void v_flag_filter__p1(struct Ent* e, int n) { for (int i = 0; i < n; i++) { if (!e[i].active) continue; e[i].x += e[i].vx; } }
+void v_flag_filter__p2(struct Ent* p, struct Ent* end) { while (p < end) { if (p->active) p->x += p->vx; p++; } }
+void v_flag_filter__p3(struct Ent* p, struct Ent* end) { for (; p != end; ++p) { if (!p->active) continue; p->x += p->vx; } }
+void v_flag_filter__p4(struct Ent** e, int n) { for (int i = 0; i < n; i++) { if (e[i] == NULL) continue; e[i]->x += 1; } }
+void v_flag_filter__p5(struct Ent* e, int n) { for (int i = 0; i < n; i++) { struct Ent* c = &e[i]; if (!c->active) continue; c->x += c->vx; } }
+void v_flag_filter__n1(struct Ent* e, int n) { for (int i = 0; i < n; i++) e[i].x += e[i].vx; }
+double v_random_gather__p1(const int* idx, const double* val, int n) { double t = 0; for (int i = 0; i < n; i++) t += val[idx[i]]; return t; }
+void v_random_gather__p2(const int* idx, double* out, int n) { for (int i = 0; i < n; i++) out[idx[i]] += 1; }
+double v_random_gather__p3(const int* idx, const double* val, int n) { double t = 0; for (int i = 0; i < n; i++) { int k = idx[i]; t += val[k]; } return t; }
+double v_random_gather__p4(const int* p, const int* e, const double* val) { double t = 0; while (p < e) t += val[*p++]; return t; }
+double v_random_gather__n1(const double* val, int n) { double t = 0; for (int i = 0; i < n; i++) t += val[i]; return t; }
+void v_many_streams__p1(int* a, int* b, int* c, int* d, int* e, int* f, int n) { for (int i = 0; i < n; i++) a[i] = b[i] + c[i] + d[i] + e[i] + f[i]; }
+void v_loop_carried__p1(int* a, int n) { for (int i = 1; i < n; i++) a[i] = a[i - 1] + 1; }
+void v_loop_carried__p2(int* a, int n) { for (int i = 0; i + 1 < n; i++) a[i + 1] = a[i] + 1; }
+void v_loop_carried__p3(int* a, const int* b, int n) { for (int i = 1; i < n; i++) a[i] = a[i - 1] + b[i]; }
+void v_syscall_in_loop__p1(int fd, const char* b, int n) { for (int i = 0; i < n; i++) write(fd, b + i, 1); }
+void v_syscall_in_loop__p2(int fd, char* b, int n) { int i = 0; while (i < n) { ssize_t r = pread(fd, b + i, 1, i); if (r <= 0) break; i++; } }
+void v_syscall_in_loop__p3(int* fds, int n) { for (int i = 0; i < n; i++) fcntl(fds[i], F_GETFD); }
+void v_lock_in_loop__p1(pthread_mutex_t* m, int* a, int n) { for (int i = 0; i < n; i++) { pthread_mutex_lock(m); a[i]++; pthread_mutex_unlock(m); } }
+void v_lock_in_loop__p2(_Atomic long* c, int n) { for (int i = 0; i < n; i++) atomic_fetch_add(c, 1); }
+void v_lock_in_loop__p3(long* c, int n) { for (int i = 0; i < n; i++) __sync_fetch_and_add(c, 1); }
+void v_format_in_loop__p1(char* o, const int* a, int n) { for (int i = 0; i < n; i++) o += sprintf(o, "%d,", a[i]); }
+void v_format_in_loop__p2(FILE* f, const int* a, int n) { for (int i = 0; i < n; i++) fprintf(f, "%d\n", a[i]); }
+void v_format_in_loop__p3(char* o, const int* a, int n) { for (int i = 0; i < n; i++) snprintf(o + i * 4, 4, "%d", a[i]); }
+struct Node { struct Node* next; struct Node* left; struct Node* right; int v; };
+struct Slot { unsigned next; int v; };
+int v_pointer_chase__p1(const struct Node* p) { int s = 0; while (p) { s += p->v; p = p->next; } return s; }
+int v_pointer_chase__p2(const struct Node* p) { int s = 0; for (; p; p = p->next) s += p->v; return s; }
+void v_pointer_chase__p3(struct Node* h) { while (h) { struct Node* n = h->next; free(h); h = n; } }
+int v_pointer_chase__p4(const struct Node* t, int k) { while (t) { if (k == t->v) return 1; t = k < t->v ? t->left : t->right; } return 0; }
+int v_pointer_chase__p5(const struct Node* t, int k) { while (t) { if (k < t->v) t = t->left; else if (k > t->v) t = t->right; else return 1; } return 0; }
+int v_pointer_chase__p6(const struct Slot* s, unsigned i) { int t = 0; while (i) { t += s[i].v; i = s[i].next; } return t; }
+int v_pointer_chase__p7(const unsigned* next, unsigned i) { int t = 0; while (i) { t++; i = next[i]; } return t; }
+int v_pointer_chase__n1(const int* p, const int* e) { int s = 0; while (p < e) s += *p++; return s; }
+const char* v_bytewise_scan__p1(const char* p) { while (*p && *p != ',') p++; return p; }
+size_t v_bytewise_scan__p2(const char* p, size_t n) { size_t i = 0; while (i < n && p[i] != '\n') i++; return i; }
+const char* v_bytewise_scan__p3(const char* p, const char* e) { for (; p < e; ++p) if (*p == '"') break; return p; }
+size_t v_bytewise_scan__p4(const char* p) { size_t i; for (i = 0; p[i] != 0; i++) {} return i; }
+void v_regex_compile_in_loop__p1(const char** s, int n) { for (int i = 0; i < n; i++) { regex_t r; regcomp(&r, s[i], 0); use(&r); regfree(&r); } }
+struct Rec { double x, y, z, w, q, r, s2, t; };
+typedef struct { double x, y, z, w, q, r, s2, t; } Anon;
+double v_aos_partial_touch__p1(const struct Rec* a, int n) { double s = 0; for (int i = 0; i < n; i++) s += a[i].x; return s; }
+double v_aos_partial_touch__p2(const Anon* a, int n) { double s = 0; for (int i = 0; i < n; i++) s += a[i].x; return s; }
+double v_aos_partial_touch__p3(const struct Rec* p, const struct Rec* e) { double s = 0; for (; p < e; p++) s += p->x; return s; }
+double v_aos_partial_touch__p4(const struct Rec* p, int n) { double s = 0; while (n--) { s += p->x; p++; } return s; }
+double v_aos_partial_touch__p5(const struct Rec* a, int n) { double s = 0; for (int i = 0; i < n; i++) { const struct Rec* c = &a[i]; s += c->x + c->y; } return s; }
+double v_aos_partial_touch__n1(const struct Rec* a, int n) { double s = 0; for (int i = 0; i < n; i++) s += a[i].x + a[i].y + a[i].z + a[i].w + a[i].q; return s; }
+int v_binary_search__p1(const int* a, int n, int x) { int lo = 0, hi = n; while (lo < hi) { int m = (lo + hi) >> 1; if (a[m] < x) lo = m + 1; else hi = m; } return lo; }
+int v_binary_search__p2(const int* a, int n, int x) { int lo = 0, hi = n; while (lo < hi) { int m = lo + (hi - lo) / 2; if (a[m] < x) lo = m + 1; else hi = m; } return lo; }
+int v_binary_search__p3(const int* a, int n, int x) { const int* base = a; while (n > 1) { int half = n / 2; if (base[half] <= x) base += half; n -= half; } return (int)(base - a); }
+int cmp_i(const void* a, const void* b) { return *(const int*)a - *(const int*)b; }
+void v_sort_call__p1(int* a, int n) { qsort(a, (size_t)n, 4, cmp_i); }
+void v_big_memset__p1(void) { char b[4096]; memset(b, 0, sizeof b); use(b); }
+void v_big_memset__p2(void) { char* p = calloc(1, 65536); use(p); free(p); }
+void v_big_memset__p3(char* p) { memset(p, 0, 1 << 20); }
+void v_big_memset__p4(void) { char b[2048] = {0}; use(b); }
+void v_big_memset__n1(void) { char b[64]; memset(b, 0, sizeof b); use(b); }
+int* v_linear_realloc__p1(int* v, size_t* cap) { *cap += 16; return realloc(v, *cap * sizeof *v); }
+void v_linear_realloc__p2(int** p, int n) { int cap = 0; for (int i = 0; i < n; i++) { *p = realloc(*p, (size_t)(cap + 1) * 4); cap++; } }
+int* v_linear_realloc__p3(int* v, size_t n) { return realloc(v, (n + 1) * sizeof *v); }
+int* v_linear_realloc__p4(int* v, size_t len) { size_t cap = len + 64; return realloc(v, cap * sizeof *v); }
+int* v_linear_realloc__n1(int* v, size_t* cap) { *cap *= 2; return realloc(v, *cap * sizeof *v); }
+void v_write_sequence__p1(int fd) { write(fd, "a", 1); write(fd, "b", 1); }
+void v_write_sequence__p2(int fd, const char* h, const char* b) { send(fd, h, 4, 0); send(fd, b, 8, 0); }
+long v_seq_cst_atomic__p1(_Atomic long* c) { return atomic_load(c); }
+void v_seq_cst_atomic__p2(_Atomic long* c) { (*c)++; }
+void v_seq_cst_atomic__p3(_Atomic long* c) { atomic_store_explicit(c, 1, memory_order_seq_cst); }
+long v_seq_cst_atomic__n1(_Atomic long* c) { return atomic_load_explicit(c, memory_order_relaxed); }
+struct v_bool_fields__p1 { bool a;
+    bool b;
+    bool c;
+    int x; };
+struct v_bool_fields__p2 { bool a, b, c; int x; };
+struct v_bool_fields__p3 { _Bool a; _Bool b; _Bool c; _Bool d; };
+struct v_bool_fields__n2 { uint8_t is_a; uint8_t is_b; uint8_t has_c; int x; };
+typedef struct { bool a; bool b; bool c; } v_bool_fields__p5;
+struct v_bool_fields__n1 { unsigned a : 1; unsigned b : 1; unsigned c : 1; };
+struct v_false_sharing_review__p1 { _Atomic long hits;
+    _Atomic long misses; };
+struct v_false_sharing_review__p2 { _Atomic long hits, misses; };
+struct v_false_sharing_review__p3 { atomic_long head; atomic_long tail; };
+typedef struct { _Atomic long a; pthread_mutex_t mu; } v_false_sharing_review__p4;
+struct v_false_sharing_review__n1 { _Alignas(64) _Atomic long a; _Alignas(64) _Atomic long b; };
+struct HNode { struct HNode* next; int k; };
+struct v_chained_hash__p1 { struct HNode** buckets; int n; };
+typedef struct HNode2 { struct HNode2* hash_next; int k; } HNode2;
+struct v_chained_hash__p2 { HNode2** table; int n; };
+struct v_chained_hash__p3 { struct HNode** slots; int n; };
+int v_goto_loop__p1(int n) { int i = 0; again: i++; if (i < n) goto again; return i; }
+void v_goto_loop__p2(int n) { retry: if (n-- > 0) { use_i(n); goto retry; } }
+int v_local_heap_temp__p1(int n) { int* t = malloc(sizeof(int) * 64); if (!t) return 0; t[0] = n; n = t[0]; free(t); return n; }
+int v_local_heap_temp__p2(int n) { char* t = malloc(128); if (!t) return 0; t[0] = (char)n; n = t[0]; free(t); return n; }
+int v_local_heap_temp__p3(int n) { int* t = calloc(16, sizeof *t); if (!t) return 0; t[0] = n; n = t[0]; free(t); return n; }
+void v_alloc_heavy_fn__p1(void) { void* a = malloc(1); void* b = malloc(2); void* c = calloc(1, 3); void* d = realloc(a, 4); free(b); free(c); free(d); }
+void v_fsync_call__p1(int fd) { fsync(fd); }
+#ifndef F_FULLFSYNC
+#define F_FULLFSYNC 51
+#endif
+void v_fsync_call__p2(int fd) { fcntl(fd, F_FULLFSYNC); }
+struct Big { double v[8]; };
+double v_ptr_struct_by_value__p1(struct Big b) { return b.v[0]; }
+struct Big v_ptr_struct_by_value__p2(const struct Big* b) { return *b; }
+typedef struct { double v[8]; } ABig;
+double v_ptr_struct_by_value__p3(ABig b) { return b.v[0]; }
+double v_ptr_struct_by_value__n1(const struct Big* b) { return b->v[0]; }
+double v_ptr_struct_copy_in_loop__p1(const struct Rec* a, int n) { double s = 0; for (int i = 0; i < n; i++) { struct Rec c = a[i]; s += c.x; } return s; }
+double v_ptr_struct_copy_in_loop__p2(const Anon* a, int n) { double s = 0; for (int i = 0; i < n; i++) { Anon c = a[i]; s += c.x; } return s; }
+double v_ptr_struct_copy_in_loop__p3(const struct Rec* p, const struct Rec* e) { double s = 0; for (; p < e; p++) { struct Rec c = *p; s += c.x; } return s; }
+double v_ptr_struct_copy_in_loop__p4(const struct Rec* a, int n) { double s = 0; for (int i = 0; i < n; i++) { const struct Rec c = a[i]; s += c.x; } return s; }
+void v_ptr_prev_unlink__p1(struct Node** head, int k) { struct Node *p = *head, *prev = NULL; while (p) { if (p->v == k) { if (prev) prev->next = p->next; else *head = p->next; return; } prev = p; p = p->next; } }
+void v_ptr_prev_unlink__p2(struct Node** head, int k) { struct Node *cur = *head, *last = NULL; while (cur) { if (cur->v == k) { if (last == NULL) *head = cur->next; else last->next = cur->next; return; } last = cur; cur = cur->next; } }
+struct Item { double w; };
+double v_ptr_array_of_pointers__p1(struct Item** it, int n) { double s = 0; for (int i = 0; i < n; i++) s += it[i]->w; return s; }
+double v_ptr_array_of_pointers__p2(struct Item** p, struct Item** e) { double s = 0; for (; p < e; p++) s += (*p)->w; return s; }
+double v_ptr_array_of_pointers__p3(struct Item** it, int n) { double s = 0; for (int i = 0; i < n; i++) { const struct Item* x = it[i]; s += x->w; } return s; }
+size_t v_ptr_strlen_repeat__p1(const char* s) { return strlen(s) + strlen(s); }
+struct Str { const char* name; };
+size_t v_ptr_strlen_repeat__p2(const struct Str* a) { return strlen(a->name) + strlen(a->name); }
+int v_stack_array__p1(void) { char b[512]; use(b); return b[0]; }
+int v_stack_array__p2(void) { int b[128]; use(b); return b[0]; }
+struct Rec v_stack_array__p3(void) { struct Rec b[32]; use(b); return b[0]; }
+#define BUFN 1024
+int v_stack_array__p4(void) { char b[BUFN]; use(b); return b[0]; }
+int v_stack_array__n1(void) { char b[32]; use(b); return b[0]; }
+void v_branchy_merge__p1(const int* x, int na, const int* y, int nb, int* o) { int p = 0, q = 0; while (p < na && q < nb) { if (x[p] < y[q]) *o++ = x[p++]; else *o++ = y[q++]; } }
+void v_branchy_merge__p2(const int* a, const int* ae, const int* b, const int* be, int* o) { while (a < ae && b < be) { if (*a < *b) *o++ = *a++; else *o++ = *b++; } }
+void v_branchy_merge__p3(const int* x, int na, const int* y, int nb, int* o) { int p = 0, q = 0; while (p < na && q < nb) *o++ = x[p] <= y[q] ? x[p++] : y[q++]; }
+double v_fp_serial_reduction__p1(const double* a, int n) { double s = 0; for (int i = 0; i < n; i++) s += a[i]; return s; }
+float v_fp_serial_reduction__p2(const float* a, const float* b, int n) { float s = 0; for (int i = 0; i < n; i++) s += a[i] * b[i]; return s; }
+double v_fp_serial_reduction__p3(const double* p, const double* e) { double s = 0; while (p < e) s += *p++; return s; }
+double v_fp_serial_reduction__p4(const double* a, int n) { double s = 0; for (int i = 0; i < n; i++) s = s + a[i]; return s; }
+struct PN { struct PN* next; int v; };
+struct PN* v_alloc_per_node__insert_p1(struct PN** h, int v) { struct PN* n = malloc(sizeof *n); n->v = v; n->next = *h; *h = n; return n; }
+struct PN* v_alloc_per_node__push_p2(struct PN* h, int v) { struct PN* n = malloc(sizeof *n); n->v = v; n->next = h; return n; }
+struct PN* v_alloc_per_node__prepend_p3(struct PN* h, int v) { struct PN* n = malloc(sizeof(struct PN)); n->next = h; n->v = v; return n; }
+void v_alloc_per_node__enqueue_p4(struct PN** tail, int v) { struct PN* n = calloc(1, sizeof *n); n->v = v; (*tail)->next = n; *tail = n; }
+struct Obj { int* pair; };
+struct Obj2 { int* quad; };
+void v_small_heap_array__p1(struct Obj* o) { o->pair = malloc(2 * sizeof(int)); }
+void v_small_heap_array__p2(struct Obj2* o) { o->quad = calloc(4, sizeof(int)); }
+void* v_alloc_size_class__p1(void) { return malloc(1032); }
+void* v_alloc_size_class__p2(void) { return calloc(1, 4100); }
+void* v_alloc_size_class__n1(void) { return malloc(1024); }
+typedef struct HT HT;
+void my_hash_insert(HT*, int);
+int my_hash_has(HT*, int);
+void my_hash_reserve(HT*, int);
+void v_hash_no_reserve__p1(HT* t, const int* a, int n) { for (int i = 0; i < n; i++) my_hash_insert(t, a[i]); }
+void v_hash_no_reserve__n1(HT* t, const int* a, int n) { my_hash_reserve(t, n); for (int i = 0; i < n; i++) my_hash_insert(t, a[i]); }
+void v_double_hash__p1(HT* my_hash_t, int k) { if (!my_hash_has(my_hash_t, k)) my_hash_insert(my_hash_t, k); }
+double v_ptr_repeated_subscript__unused;
+void v_ptr_repeated_subscript__p1(struct Rec* a, int* idx, int n) { for (int i = 0; i < n; i++) { a[idx[i]].x += 1; a[idx[i]].y += 2; a[idx[i]].z += 3; } }
+struct L2 { struct { struct Rec* r; int n; }* in; };
+void v_ptr_repeated_chain__p1(struct L2* s, int n) { for (int i = 0; i < n; i++) { s->in->r->x += 1; s->in->r->y += 2; s->in->r->z += 3; } }
+struct Buf { int* buf; };
+void v_ptr_member_base_index__p1(struct Buf* g, int* o, int n) { for (int i = 0; i < n; i++) { o[i] = g->buf[i]; use(o); } }
+float v_ptr_row_pointer__p1(const float* a, int m, int n) { float t = 0; for (int i = 0; i < m; i++) for (int j = 0; j < n; j++) t += a[i * n + j]; return t; }
+float v_ptr_row_pointer__p2(const float* a, int m, int n) { float t = 0; for (int i = 0; i < m; i++) for (int j = 0; j < n; j++) t += a[j + n * i]; return t; }
+void v_boundary_dummy(void) {}
+int v_string_compare_scan__p1(const char** k, int n, const char* q) { for (int i = 0; i < n; i++) if (strcmp(k[i], q) == 0) return i; return -1; }
+int v_string_compare_scan__p2(const struct Str* a, const struct Str* e, const char* q) { for (; a < e; a++) if (!strncmp(a->name, q, 4)) return 1; return 0; }
+int v_string_compare_scan__n1(const char* x, const char* y, int n) { int c = 0; for (int i = 0; i < n; i++) c += strcmp(x, y) + i; return c; }
+void v_nested_scan__p1(const int* a, int n, const int* b, int m, int* hit) { for (int i = 0; i < n; i++) for (int j = 0; j < m; j++) if (a[i] == b[j]) hit[i] = 1; }
+void v_nested_scan__p2(const int* a, int n, const int* b, int m, int* hit) { for (int i = 0; i < n; i++) { int x = 0; while (x < m) x++; for (int j = 0; j < m; j++) { if (b[j] == a[i]) { hit[i] = 1; break; } } } }
+void v_shift_remove_in_loop__p1(int* q, int n) { while (n) { memmove(q, q + 1, (size_t)(n - 1) * sizeof *q); n--; } }
+void v_shift_remove_in_loop__p2(int* q, int n, const int* dead) { for (int i = 0; i < n; i++) if (dead[i]) { memmove(q + i, q + i + 1, (size_t)(n - i - 1) * 4); n--; } }
+void v_shift_remove_in_loop__p3(int* q, int n, const int* dead) { for (int i = 0; i < n; i++) if (dead[i]) for (int j = i; j + 1 < n; j++) q[j] = q[j + 1]; }
+void v_quadratic_append__p1(char* d, const char** s, int n) { for (int i = 0; i < n; i++) strcat(d, s[i]); }
+void v_quadratic_append__p2(char* d, const int* a, int n) { for (int i = 0; i < n; i++) sprintf(d + strlen(d), "%d", a[i]); }
+void v_byte_io_in_loop__p1(FILE* f, const char* p, int n) { for (int i = 0; i < n; i++) fputc(p[i], f); }
+int v_byte_io_in_loop__p2(FILE* f) { int c, n = 0; while ((c = fgetc(f)) != EOF) n++; return n; }
+void v_byte_io_in_loop__p3(FILE* f, const char* p, int n) { for (int i = 0; i < n; i++) fwrite(p + i, 1, 1, f); }
+void v_calloc_overwrite__p1(const char* s, size_t n) { char* p = calloc(n, 1); if (!p) return; memcpy(p, s, n); use(p); free(p); }
+void v_calloc_overwrite__p2(const int* s, size_t n) { int* p = calloc(n, sizeof *p); if (!p) return; memcpy(p, s, n * sizeof *p); use(p); free(p); }
+void v_calloc_overwrite__n1(const char* s, size_t n) { char* p = calloc(n + 8, 1); if (!p) return; memcpy(p, s, n); use(p); free(p); }
+void v_pow2_stride__p1(float* a, int n) { for (int i = 0; i < n; i++) a[i * 1024] += 1; }
+void v_pow2_stride__p2(char* a, int n) { for (int i = 0; i < n; i += 4096) a[i] = 0; }
+void v_pow2_stride__n1(float* a, int n) { for (int i = 0; i < n; i++) a[i * 1000] += 1; }
+int v_bit_count_loop__p1(unsigned x) { int c = 0; while (x) { c += x & 1; x >>= 1; } return c; }
+int v_bit_count_loop__p2(unsigned x) { int c = 0; while (x) { x &= x - 1; c++; } return c; }
+int v_bit_count_loop__p3(unsigned x) { int c = 0; for (int i = 0; x; i++, x >>= 1) if (x & 1) c = i; return c; }
+int v_if_ladder__p1(int k) { if (k == 1) return 3; else if (k == 2) return 5; else if (k == 3) return 7; else if (k == 4) return 9; else if (k == 5) return 11; return 0; }
+int v_if_ladder__p2(char c) { int v = 0; if (c == 'a') v = 1; else if (c == 'b') v = 2; else if (c == 'c') v = 3; else if (c == 'd') v = 4; else if (c == 'e') v = 5; return v; }
+static int v_mutable_table__p1[] = { 1, 2, 3 };
+static const char* v_mutable_table__p2[3] = { "a", "b", "c" };
+static const int v_mutable_table__n1[] = { 1, 2, 3 };
+static int v_mutable_table__n2[] = { 1, 2, 3 };
+int use_tables(int i) { v_mutable_table__n2[i] = 4; return v_mutable_table__p1[i] + v_mutable_table__p2[i][0] + v_mutable_table__n1[i] + v_mutable_table__n2[i]; }
+struct Cnt { long c; };
+struct Cnt v_per_thread_array__p1[64];
+long v_per_thread_array__p2[64];
+_Alignas(64) long v_per_thread_array__n1[64];
+void bump(int tid, int cpu) { v_per_thread_array__p1[tid].c++; v_per_thread_array__p2[cpu] += 1; v_per_thread_array__n1[tid]++; }
+struct v_ptr_to_index__p1 { struct v_ptr_to_index__p1* left; struct v_ptr_to_index__p1* right; struct v_ptr_to_index__p1* parent; int key; };
+typedef struct v_ptr_to_index__p2 { struct v_ptr_to_index__p2* next; struct v_ptr_to_index__p2* prev; int k; } v_ptr_to_index__p2;
+typedef struct v_ptr_to_index__p3 { struct v_ptr_to_index__p3 *l, *r; int k; } v_ptr_to_index__p3;
+int v_touch_nodes(struct v_ptr_to_index__p1* a, v_ptr_to_index__p2* b, v_ptr_to_index__p3* c) { return a->key + b->k + c->k; }
+enum Shade { SH_A, SH_B, SH_C };
+struct v_wide_enum_field__p1 { enum Shade s0; double w; enum Shade s1; int k; enum Shade s2; };
+typedef enum { T_A, T_B } Tone;
+struct v_wide_enum_field__p2 { Tone a; double w; Tone b; int k; Tone c; };
+typedef struct { enum Shade s0; double w; enum Shade s1; int k; enum Shade s2; } v_wide_enum_field__p3;
+int v_touch_enums(struct v_wide_enum_field__p1* a, struct v_wide_enum_field__p2* b, v_wide_enum_field__p3* c) { return a->k + b->k + c->k; }
+struct v_reorder_savings__p1 { char a; long b; char c; long d; char e; };
+typedef struct { char a; long b; char c; long d; char e; } v_reorder_savings__p2;
+struct v_padding__p1 { char a; long b; };
+typedef struct { char a; long b; } v_padding__p2;
+int v_touch_pad(struct v_reorder_savings__p1* a, v_reorder_savings__p2* b, struct v_padding__p1* c, v_padding__p2* d) { return a->a + b->a + c->a + d->a; }
+struct v_line_straddle__p1 { double a, b, c, d; int e; int f; };
+typedef struct { double a, b, c, d; int e; int f; } v_line_straddle__p2;
+double v_walk40(const struct v_line_straddle__p1* r, const v_line_straddle__p2* q, int n) { double t = 0; for (int i = 0; i < n; i++) { t += r[i].a + r[i].f; } for (int i = 0; i < n; i++) { t += q[i].a + q[i].f; } return t; }
+struct LH { struct LH* next; };
+#define list_for_each(el, head) for (el = (head)->next; el != (head); el = el->next)
+#define LIST_FOREACH(v, h, f) for ((v) = (h); (v); (v) = (v)->f)
+void v_macro_list_walk__p1(struct LH* h) { struct LH* el; list_for_each(el, h) use(el); }
+void v_macro_list_walk__p2(struct LH* h) { struct LH* el; LIST_FOREACH(el, h, next) use(el); }
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+double v_single_vector_accumulator__p1(const double* x, int n) { float64x2_t acc = vdupq_n_f64(0); for (int i = 0; i + 2 <= n; i += 2) acc = vaddq_f64(acc, vld1q_f64(&x[i])); return vaddvq_f64(acc); }
+float v_single_vector_accumulator__p2(const float* x, const float* y, int n) { float32x4_t acc = vdupq_n_f32(0); for (int i = 0; i + 4 <= n; i += 4) acc = vfmaq_f32(acc, vld1q_f32(x + i), vld1q_f32(y + i)); return vaddvq_f32(acc); }
+#endif
+void v_load(const double*);
+void v_non_unit_stride__n2(const double* x, int n) { for (int i = 0; i + 2 <= n; i += 2) v_load(&x[i]); }
+void v_transform_and_reduce__n1(char* o, const char* a, int n) { for (int i = 0; i < n; i++) { char c = a[i]; c = (char)(c | 32); o[i] = c; } }
+void v_bit_count_loop__n1(int l, int r, int* a) { while (l < r) { if (l & 1) a[l++] = 0; if (r & 1) a[--r] = 0; l >>= 1; r >>= 1; } }
+void v_bit_count_loop__n2(int n, int* r) { int x = n; while (x >= 64) { *r |= x & 1; x >>= 1; } }
+long v_per_thread_array__n2[64];
+void bump2(int id, long h) { v_per_thread_array__n2[id] = h; }
+const char* v_quadratic_append__n1(const char* k, int n) { const char* e = k; for (int i = 0; i < n; i++) { e = k + strlen(k); use_i(*e); } return e; }
+static const char* const v_names[] = { "a", "b" };
+int v_string_compare_scan__n2(const char* q) { for (unsigned i = 0; i < sizeof v_names / sizeof v_names[0]; i++) if (!strcmp(v_names[i], q)) return 1; return 0; }
+int* v_linear_realloc__n2(int* v, size_t need) { return realloc(v, (need + 1) * sizeof *v); }
+struct Conn { struct Conn* prev; int fd; };
+struct Srv { struct Conn* conns; };
+void v_alloc_per_node__n1_accept(struct Srv* s, int fd) { struct Conn* c = calloc(1, sizeof *c); if (!c) return; c->fd = fd; s->conns = c; }
+void v_linear_realloc__p5(int** v, int* n, int x) { *v = realloc(*v, (size_t)(*n + 1) * sizeof **v); (*v)[(*n)++] = x; }
+struct Arr { int* v; int n; };
+void v_linear_realloc__p6(struct Arr* a, int x) { int* nv = realloc(a->v, (size_t)(a->n + 1) * sizeof *nv); if (!nv) return; a->v = nv; a->v[a->n++] = x; }
+int v_type_pre(const int* zz, int n) { int s = 0; for (int i = 0; i < n; i++) s += zz[i]; return s; }
+double v_aos_partial_touch__p6(const struct Rec* zz, int n) { double s = 0; for (int i = 0; i < n; i++) s += zz[i].x; return s; }
+void v_rewrite_unchanged__p1(int* a, int n, int v) { for (int i = 0; i < n; i++) a[i] = a[i] < v ? v : a[i]; }
+void v_rewrite_unchanged__p2(int* a, int n) { for (int i = 0; i < n; i++) a[i] = a[i] > 0 ? a[i] : 0; }
+void v_rewrite_unchanged__n1(int* a, int n, int v) { for (int i = 0; i < n; i++) if (a[i] < v) a[i] = v; }
+void v_unsigned_index_math__p1(float* a, unsigned n) { for (unsigned i = 0; i < n; i++) a[i * 3] = 0; }
+void v_unsigned_index_math__p2(float* a, uint32_t n, uint32_t off) { for (uint32_t i = 0; i < n; i++) a[off + i] = 0; }
+void v_unsigned_index_math__n1(float* a, size_t n) { for (size_t i = 0; i < n; i++) a[i * 3] = 0; }
+void v_narrow_induction__p1(int* a) { for (uint8_t i = 0; i < 100; i++) a[i] = 0; }
+void v_narrow_induction__p2(int* a, int n) { for (short i = 0; i < n; i++) a[i] = 0; }
+void* worker_fn(void*);
+void v_thread_per_item__p1(pthread_t* t, int* items, int count) { for (int i = 0; i < count; i++) pthread_create(&t[i], 0, worker_fn, &items[i]); }
+void v_thread_per_item__n1(pthread_t* t, int nthreads) { for (int i = 0; i < nthreads; i++) pthread_create(&t[i], 0, worker_fn, 0); }
+void v_flush_in_loop__p1(FILE* f, int n) { for (int i = 0; i < n; i++) { fputs("x\n", f); fflush(f); } }
+void v_strlen_in_loop__p1(const char* pfx, const char** s, int n, int* o) { for (int i = 0; i < n; i++) o[i] = strncmp(s[i], pfx, strlen(pfx)); }
+void v_strlen_in_loop__n1(const char** s, int n, size_t* o) { for (int i = 0; i < n; i++) o[i] = strlen(s[i]); }
+void v_sort_in_loop__p1(int** rows, int n, int w) { for (int i = 0; i < n; i++) qsort(rows[i], (size_t)w, 4, cmp_i); }
+void v_fp_div_by_constant__p1(double* a, int n) { for (int i = 0; i < n; i++) a[i] = a[i] / 3.0; }
+void v_fp_div_by_constant__p2(float* a, int n) { for (int i = 0; i < n; i++) a[i] /= 100.0f; }
+void v_fp_div_by_constant__n1(double* a, int n) { for (int i = 0; i < n; i++) a[i] = a[i] / 4.0; }
+void v_pow_small__p1(double* a, int n) { for (int i = 0; i < n; i++) a[i] = pow(a[i], 2); }
+void v_pow_small__p2(double* a, int n) { for (int i = 0; i < n; i++) a[i] = pow(2.0, a[i]); }
+void v_pow_small__p3(float* a, int n) { for (int i = 0; i < n; i++) a[i] = powf(a[i], 0.5f); }
+void v_double_promotion__p1(float* a, int n) { for (int i = 0; i < n; i++) a[i] = a[i] * 2.0; }
+void v_double_promotion__p2(const float* a, float* o, int n) { for (int i = 0; i < n; i++) o[i] = 0.5 * a[i]; }
+void v_double_promotion__n1(float* a, int n) { for (int i = 0; i < n; i++) a[i] = a[i] * 2.0f; }
+double v_pointer_matrix__p1(double** m, int r, int c) { double s = 0; for (int i = 0; i < r; i++) for (int j = 0; j < c; j++) s += m[i][j]; return s; }
+double v_pointer_matrix__n1(double m[][8], int r) { double s = 0; for (int i = 0; i < r; i++) for (int j = 0; j < 8; j++) s += m[i][j]; return s; }
+int v_sentinel_candidate__p1(const int* a, int n, int k) { int i = 0; while (i < n && a[i] != k) i++; return i; }
+int v_sentinel_candidate__p2(const char* a, size_t n) { size_t i; for (i = 0; i < n && a[i] != ';'; i++) {} return (int)i; }
+void v_binary_heap__p1(int* h, int n, int i) { while (2 * i + 1 < n) { int c = 2 * i + 1; if (h[c] >= h[i]) break; int t = h[i]; h[i] = h[c]; h[c] = t; i = c; } }
+void v_binary_heap__p2(int* h, int i) { while (i > 0) { int p = (i - 1) / 2; if (h[p] <= h[i]) break; int t = h[i]; h[i] = h[p]; h[p] = t; i = p; } }
+void v_spin_without_pause__p1(_Atomic int* f) { while (!atomic_load(f)) ; }
+void v_spin_without_pause__p2(_Atomic int* f) { while (atomic_load_explicit(f, memory_order_acquire) == 0) {} }
+volatile int v_stop_flag;
+void v_volatile_sync__p1(void) { while (!v_stop_flag) use_i(1); }
+void v_tail_walk_append__p1(struct Node* h, struct Node* n) { while (h->next) h = h->next; h->next = n; }
+void v_tail_walk_append__p2(struct Node* h, struct Node* n) { for (; h->next; h = h->next) {} h->next = n; }
+uint32_t v_type_pun_cast__p1(const uint8_t* p) { return *(const uint32_t*)p; }
+void v_type_pun_cast__p2(uint8_t* p, uint64_t v) { *(uint64_t*)(p + 8) = v; }
+uint16_t v_type_pun_cast__p3(const char* p, int i) { return ((const uint16_t*)p)[i]; }
+uint32_t v_type_pun_cast__n1(const uint8_t* p) { uint32_t v; memcpy(&v, p, 4); return v; }
+int* v_unchecked_mul_alloc__p1(size_t count) { return malloc(count * sizeof(int)); }
+void* v_unchecked_mul_alloc__p2(size_t w, size_t h) { return malloc(w * h); }
+int* v_unchecked_mul_alloc__n1(size_t count) { if (count > SIZE_MAX / sizeof(int)) return 0; return malloc(count * sizeof(int)); }
+struct Msg { size_t n; char* data; };
+struct Msg* v_split_alloc__p1(size_t n) { struct Msg* m = malloc(sizeof *m); if (!m) return 0; m->data = malloc(n); m->n = n; return m; }
+struct Msg* v_split_alloc__p2(const char* s) { struct Msg* m = calloc(1, sizeof(*m)); if (!m) return 0; m->data = strdup(s); return m; }
+int v_bool_array__p1(void) { bool seen[4096] = {0}; use(seen); return seen[0]; }
+void* v_bool_array__p2(size_t n) { return calloc(n, sizeof(bool)); }
+int v_recursive_walk__p1(const struct Node* t) { if (!t) return 0; return t->v + v_recursive_walk__p1(t->left) + v_recursive_walk__p1(t->right); }
+int v_recursive_walk__n1(int n) { return n < 2 ? n : v_recursive_walk__n1(n - 1); }
+void v_io_under_lock__p1(pthread_mutex_t* m, int fd) { pthread_mutex_lock(m); write(fd, "x", 1); pthread_mutex_unlock(m); }
+void v_alloc_under_lock__p1(pthread_mutex_t* m, void** o) { pthread_mutex_lock(m); *o = malloc(8); pthread_mutex_unlock(m); }
+void v_io_under_lock__n1(pthread_mutex_t* m, int fd, int* x) { pthread_mutex_lock(m); (*x)++; pthread_mutex_unlock(m); write(fd, "x", 1); }
+struct Grow { int* v; size_t cap, n; };
+void binheap_n(int i, int* a) { while (i > 0) i = a[i] / 2; }
+int cap_grow(struct Grow* g) { g->cap *= 2; int* v = realloc(g->v, g->cap * sizeof *v); if (!v) return -1; g->v = v; return 0; }
+struct Grow2 { int* v; size_t n; size_t v_grow_only_buffer__cap_p1; };
+void grow2(struct Grow2* g) { g->n = 0; g->v_grow_only_buffer__cap_p1 *= 2; g->v = realloc(g->v, g->v_grow_only_buffer__cap_p1 * sizeof *g->v); }
+int v_static_candidate__p1(int x) { return x + 1; }
+static int v_static_candidate__n1(int x) { return x + 2; }
+int v_static_candidate_user(void) { return v_static_candidate__n1(1); }
+struct v_size_assert_missing__p1 { double a, b, c, d, e; };
+struct v_size_assert_missing__n1 { double a, b, c, d, e; };
+_Static_assert(sizeof(struct v_size_assert_missing__n1) == 40, "layout");
+double v_walk_sa(const struct v_size_assert_missing__p1* p, const struct v_size_assert_missing__n1* q, int n) { double s = 0; for (int i = 0; i < n; i++) s += p[i].a; for (int i = 0; i < n; i++) s += q[i].a; return s; }
