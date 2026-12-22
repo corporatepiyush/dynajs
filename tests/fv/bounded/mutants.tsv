@@ -1,0 +1,11 @@
+resp_int_min_edge	resp_int_range	cbmc	src/core/dyn-resp.c	if (v < INT64_MIN + d)	if (v < INT64_MIN + d + 1)
+resp_int_max_edge	resp_int_range	esbmc	src/core/dyn-resp.c	if (v > (INT64_MAX - d) / 10)	if (v > (INT64_MAX - d) / 10 + 1)
+resp_int_plus_star	resp_int_syntax	cbmc	src/core/dyn-resp.c	} else if (b[i] == '+') {	} else if (b[i] == '+' || b[i] == '*') {
+der_ident_trunc	asn1_der	cbmc	src/modules/asn1/asn1-der.c	} while (v && n < 5);	} while (v && n < 4);
+der_length_shift	asn1_der	esbmc	src/modules/asn1/asn1-der.c	v >>= 8;	v >>= 7;
+der_int_neg_edge	asn1_der	cbmc	src/modules/asn1/asn1-der.c	if (v >= -((int64_t)UINT64_C(1) << (8 * n - 1)))	if (v > -((int64_t)UINT64_C(1) << (8 * n - 1)))
+der_decimal_nonminimal	asn1_der_decimal	esbmc	src/modules/asn1/asn1-der.c	m = n + (fits ? 0 : 1);	m = n + 1;
+huff_heap_child	huff_heap	cbmc	src/core/dyn-compress.c	size_t l = 2 * i + 1, r = l + 1, s = i;	size_t l = 2 * i + 1, r = l + 2, s = i;
+dec128_digits_oob	dec128_str	esbmc	src/core/bson/bson-dec128.c	char digits[40], tmp[48];	char digits[8], tmp[48];
+tk_put_past_cap	termkeys_mouse	esbmc	src/core/termkeys/termkeys-enc.c	if (w->o && w->n < w->cap)	if (w->o && w->n <= w->cap)
+tk_paste_esc	termkeys_paste	cbmc	src/core/termkeys/termkeys-enc.c	(c < 0x20 && c != 0x09	(c < 0x1b && c != 0x09
