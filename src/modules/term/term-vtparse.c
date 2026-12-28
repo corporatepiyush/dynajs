@@ -108,12 +108,14 @@ static void collect(void* ud, const vtp_event_t* e)
             t->nparams = e->nparams;
             t->colon = e->colon;
             t->poff = (uint32_t)b->np;
-            if (grow((void**)&b->par, &b->pcap, b->np + e->nparams, sizeof(int32_t))) {
-                b->oom = 1;
-                return;
+            if (e->nparams > 0) {
+                if (grow((void**)&b->par, &b->pcap, b->np + e->nparams, sizeof(int32_t))) {
+                    b->oom = 1;
+                    return;
+                }
+                memcpy(b->par + b->np, e->params, (size_t)e->nparams * sizeof(int32_t));
+                b->np += e->nparams;
             }
-            memcpy(b->par + b->np, e->params, (size_t)e->nparams * sizeof(int32_t));
-            b->np += e->nparams;
         }
     }
     if (e->data && e->len) {

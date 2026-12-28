@@ -1,0 +1,16 @@
+# tests/tsan_suppressions.txt -- ThreadSanitizer suppressions for evidenced third-party lock-free internals only.
+# Used by: tests/ctest/run.sh (tsan-workers). Any entry here must name a frame only vendor code can carry,
+# so a data race in engine or module code can never match it.
+#
+# OpenSSL 3.5+ internal lock-free RCU hash table (ossl_ht_get / ossl_ht_insert) in statically linked libcrypto.a:
+#   WARNING: ThreadSanitizer: data race (tsan-workers, tests/webrtc/tsan_worker_webrtc.js):
+#     Read of size 8 by thread T8:
+#       #0 bcmp (tsan interceptor) -> #1 ossl_ht_get -> #2 wjs_cert_work (webrtc-pc.c:3205)
+#     Previous write of size 8 by thread T7:
+#       #0 memcpy (tsan interceptor) -> #1 ossl_ht_insert -> #2 wjs_cert_work (webrtc-pc.c:3205)
+# Not ours: libcrypto.a is built without -fsanitize=thread; OpenSSL's internal RCU acquire/release fences
+# (ossl_rcu_read_lock / ossl_rcu_write_lock) are therefore invisible to TSan while libc bcmp/memcpy inside
+# ossl_ht_get and ossl_ht_insert are intercepted. wjs_cert_work calls only thread-safe OpenSSL EVP/X509 APIs
+# with no shared mutable state of ours. Both frames are private OpenSSL symbols (ossl_ht_*).
+race:ossl_ht_get
+race:ossl_ht_insert

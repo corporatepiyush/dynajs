@@ -14,6 +14,7 @@
 #include "dyna-aio.h"
 
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,8 +29,10 @@ static char tdir[512];
 
 #undef malloc
 #undef realloc
+#undef free
 void* malloc(size_t n);
 void* realloc(void* p, size_t n);
+void free(void* p);
 
 static int fa_should_fail(void)
 {
@@ -42,13 +45,103 @@ static int fa_should_fail(void)
 }
 
 static long fa_live;
+static pthread_mutex_t fa_trk_mu = PTHREAD_MUTEX_INITIALIZER;
+static void** fa_trk_tab;
+static size_t fa_trk_cap;
+static size_t fa_trk_len;
+static size_t fa_trk_used;
 
-#undef free
-void free(void* p);
+#define FA_TRK_TOMB ((void*)(uintptr_t)1)
+
+static size_t fa_trk_hash(void* p)
+{
+    uintptr_t x = (uintptr_t)p >> 4;
+    x ^= x >> 16;
+    x *= (uintptr_t)0x45d9f3bu;
+    return (size_t)(x ^ (x >> 16));
+}
+
+static void fa_trk_rehash(size_t ncap)
+{
+    void** nt = (void**)calloc(ncap, sizeof(void*));
+    size_t i;
+    if (!nt)
+        return;
+    for (i = 0; i < fa_trk_cap; i++) {
+        void* p = fa_trk_tab[i];
+        if (p && p != FA_TRK_TOMB) {
+            size_t h = fa_trk_hash(p) & (ncap - 1);
+            while (nt[h])
+                h = (h + 1) & (ncap - 1);
+            nt[h] = p;
+        }
+    }
+    free(fa_trk_tab);
+    fa_trk_tab = nt;
+    fa_trk_cap = ncap;
+    fa_trk_used = fa_trk_len;
+}
+
+static void fa_trk_add(void* p)
+{
+    size_t h, first_tomb = (size_t)-1;
+    if (!p)
+        return;
+    pthread_mutex_lock(&fa_trk_mu);
+    if (fa_trk_cap == 0 || (fa_trk_used + 1) * 2 > fa_trk_cap) {
+        size_t ncap = fa_trk_cap == 0 ? 256 : (fa_trk_len * 4 >= fa_trk_cap ? fa_trk_cap * 2 : fa_trk_cap);
+        fa_trk_rehash(ncap);
+    }
+    if (fa_trk_tab) {
+        h = fa_trk_hash(p) & (fa_trk_cap - 1);
+        for (;;) {
+            if (!fa_trk_tab[h]) {
+                if (first_tomb != (size_t)-1) {
+                    fa_trk_tab[first_tomb] = p;
+                } else {
+                    fa_trk_tab[h] = p;
+                    fa_trk_used++;
+                }
+                fa_trk_len++;
+                break;
+            }
+            if (fa_trk_tab[h] == FA_TRK_TOMB && first_tomb == (size_t)-1)
+                first_tomb = h;
+            h = (h + 1) & (fa_trk_cap - 1);
+        }
+    }
+    pthread_mutex_unlock(&fa_trk_mu);
+    __atomic_add_fetch(&fa_live, 1, __ATOMIC_SEQ_CST);
+}
+
+static int fa_trk_del(void* p)
+{
+    int found = 0;
+    if (!p)
+        return 0;
+    pthread_mutex_lock(&fa_trk_mu);
+    if (fa_trk_tab) {
+        size_t h = fa_trk_hash(p) & (fa_trk_cap - 1);
+        size_t steps = 0;
+        while (fa_trk_tab[h] && steps++ < fa_trk_cap) {
+            if (fa_trk_tab[h] == p) {
+                fa_trk_tab[h] = FA_TRK_TOMB;
+                fa_trk_len--;
+                found = 1;
+                break;
+            }
+            h = (h + 1) & (fa_trk_cap - 1);
+        }
+    }
+    pthread_mutex_unlock(&fa_trk_mu);
+    if (found)
+        __atomic_sub_fetch(&fa_live, 1, __ATOMIC_SEQ_CST);
+    return found;
+}
 
 void fa_t_free(void* p)
 {
-    if (p)
+    if (p && !fa_trk_del(p))
         __atomic_sub_fetch(&fa_live, 1, __ATOMIC_SEQ_CST);
     free(p);
 }
@@ -57,15 +150,23 @@ void* fa_t_malloc(size_t n)
 {
     void* p = fa_should_fail() ? NULL : malloc(n);
     if (p)
-        __atomic_add_fetch(&fa_live, 1, __ATOMIC_SEQ_CST);
+        fa_trk_add(p);
     return p;
 }
 
 void* fa_t_realloc(void* p, size_t n)
 {
     void* r = fa_should_fail() ? NULL : realloc(p, n);
-    if (r && !p)
-        __atomic_add_fetch(&fa_live, 1, __ATOMIC_SEQ_CST);
+    if (r) {
+        if (p) {
+            if (r != p) {
+                fa_trk_del(p);
+                fa_trk_add(r);
+            }
+        } else {
+            fa_trk_add(r);
+        }
+    }
     return r;
 }
 
@@ -82,8 +183,10 @@ static int count_fds(void)
 
 #undef dyn_aio_offload
 #undef dyn_net_reactor_acquire
+#undef dyn_nat_ab_take
 int dyn_aio_offload(dyn_aio_t* aio, void (*work)(void*), void (*done)(void*), void* arg);
 dyn_aio_t* dyn_net_reactor_acquire(JSContext* ctx);
+JSValue dyn_nat_ab_take(JSContext* ctx, void* data, size_t len);
 
 int fa_t_offload(dyn_aio_t* aio, void (*work)(void*), void (*done)(void*), void* arg)
 {
@@ -97,6 +200,13 @@ dyn_aio_t* fa_t_acquire(JSContext* ctx)
     if (fa_acquire_null)
         return NULL;
     return dyn_net_reactor_acquire(ctx);
+}
+
+JSValue fa_t_ab_take(JSContext* ctx, void* data, size_t len)
+{
+    // Ownership transfers to JS_NewArrayBufferTake, which frees data via libc free().
+    fa_trk_del(data);
+    return dyn_nat_ab_take(ctx, data, len);
 }
 
 typedef struct hop {

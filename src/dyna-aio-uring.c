@@ -493,6 +493,7 @@ dyn_aio_t* dyn_aio_new(unsigned entries, unsigned disk_workers)
         dyn_aio_free(a);
         return NULL;
     }
+    dyn_evloop_flush(a->outer);
     dyn_evloop_set_preblock(uaio_preblock, a);
     return a;
 }

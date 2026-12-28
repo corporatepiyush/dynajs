@@ -659,7 +659,7 @@ fi
 if want ctkeng; then
   echo "== ctest keys of an engine-linking target: an edit in an executed engine function reruns it (copy of the tree)"
   tc="$work/tree"; mkdir -p "$tc/.obj"
-  for p in src tests tools third_party build.sh repl.js dynajs libdynajs.a; do cp -c -R -p "$root/$p" "$tc/" 2>/dev/null || cp -R -p "$root/$p" "$tc/"; done
+  for p in src tests tools third_party build.sh repl.js dynajs libdynajs.a; do [ -e "$root/$p" ] || continue; cp -c -R -p "$root/$p" "$tc/" 2>/dev/null || cp -R -p "$root/$p" "$tc/"; done
   for p in release repl_src.inc; do cp -c -R -p "$root/.obj/$p" "$tc/.obj/" 2>/dev/null || cp -R -p "$root/.obj/$p" "$tc/.obj/"; done
   git -C "$tc" init -q
   t=test-bc-read-safety; w="$tc/src/serialize/bc_write.inc.c"

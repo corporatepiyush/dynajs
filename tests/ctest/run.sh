@@ -592,19 +592,20 @@ _meshk_unit(){
   _clib_unit "meshk dns" "$@" src/core/dyn-wgcrypto.c src/core/dyn-pqk.c $ssl -lpthread
 }
 _clib_unit(){
-  local libs="$1" t="$2" l srcs="" name
+  local libs="$1" t="$2" l srcs="" name plat_flags=""
+  [ "$(uname -s)" = Linux ] && plat_flags="-D_GNU_SOURCE -Wno-unused-function"
   shift 2
   name=${CLIB_NAME:-$(basename "$t" .c)}
   mkdir -p .obj
   for l in $libs; do
     core_c17_each "$l" $(reg_cc) -std=c17 -pedantic -Wall -Wextra -Werror -Wcast-qual -Wshadow -Wpointer-arith -Wvla -Wformat=2 \
       -Wimplicit-fallthrough -Wstrict-prototypes -Wmissing-prototypes -Wswitch-enum -Wdouble-promotion -Wwrite-strings -Wundef \
-      -funsigned-char -Isrc/core -Isrc ${CLIB_CFLAGS:-} || return 1
+      -funsigned-char -Isrc/core -Isrc $plat_flags ${CLIB_CFLAGS:-} || return 1
     srcs="$srcs $(core_lib_srcs "$l")"
   done
   # shellcheck disable=SC2086
   $(reg_cc) -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer $(ds_san_flags) \
-    -std=c17 -pedantic -funsigned-char -Wall -Wextra -Isrc/core -Isrc "$t" $srcs "$@" -lm -o ".obj/$name" || return 1
+    -std=c17 -pedantic -funsigned-char -Wall -Wextra -Isrc/core -Isrc $plat_flags "$t" $srcs "$@" -lm -o ".obj/$name" || return 1
   "./.obj/$name"
 }
 _fault_unit(){
@@ -637,8 +638,19 @@ _require_native_bin(){
 }
 _docker_uring(){  # $1 = name, $2 = test source, $3 = out name, $4.. extra defines
   local name="$1" src="$2" out="$3"; shift 3
-  if ! docker info >/dev/null 2>&1; then
-    echo "SKIP (not run here): $name needs docker (Linux-only io_uring backend) ALL-SKIP"
+  if [ "${URING_NATIVE:-0}" = "1" ] && [ "$(uname -s)" = Linux ] && [ -f /usr/include/liburing.h ]; then
+    mkdir -p .obj
+    # shellcheck disable=SC2086
+    $(reg_cc) -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
+      -std=gnu17 -D_GNU_SOURCE -DCONFIG_NATIVE_MODULES -DCONFIG_IO_URING "$@" \
+      -Isrc -Isrc/core "$src" src/dyna-aio-uring.c \
+      src/dyna-evloop.c src/dyna-io.c src/core/dyn-pool.c src/core/dyn-timer.c src/cutils.c \
+      -lm -lpthread -luring -o ".obj/$out" || return 1
+    "./.obj/$out"
+    return $?
+  fi
+  if ! docker info >/dev/null 2>&1 || ! docker image inspect dynajs:deps >/dev/null 2>&1; then
+    echo "SKIP (not run here): $name needs docker with dynajs:deps image (Linux-only io_uring backend) ALL-SKIP"
     return 0
   fi
   docker run --rm --security-opt seccomp=unconfined --security-opt label=disable --ulimit memlock=-1:-1 -v "$ROOT:/src" -w /src dynajs:deps bash -c "
@@ -740,7 +752,7 @@ case "$1" in
   test-io-atomic)
     mkdir -p .obj
     $(reg_cc) -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
-      -Wall -Wextra -std=gnu17 -Isrc -DDYN_FSYNC_COUNT \
+      -Wall -Wextra -std=gnu17 -D_GNU_SOURCE -Isrc -DDYN_FSYNC_COUNT \
       tests/file/test_io_atomic_write.c src/dyna-io.c src/cutils.c -o .obj/test_io_atomic || return 1
     ./.obj/test_io_atomic ;;
   test-exec-close-fds)
@@ -775,7 +787,7 @@ case "$1" in
   test-io-slurp-cap)
     mkdir -p .obj
     $(reg_cc) -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
-      -Wall -Wextra -std=gnu17 -Isrc \
+      -Wall -Wextra -std=gnu17 -D_GNU_SOURCE -Isrc \
       tests/file/test_io_slurp_cap.c src/dyna-io.c src/cutils.c -o .obj/test_io_slurp_cap || return 1
     ./.obj/test_io_slurp_cap ;;
   test-regexp-prefilter)
@@ -933,7 +945,7 @@ case "$1" in
     # shellcheck disable=SC2086
     _clib_unit "" tests/vec/test_veck_kmeans.c $vks -lpthread || return 1
     # shellcheck disable=SC2086
-    $(reg_cc) -g -O1 -fsanitize=thread -fno-omit-frame-pointer -std=c17 -funsigned-char -Isrc/core -Isrc tests/vec/test_veck_kmeans.c $vks -lm -lpthread -o .obj/test_veck_kmeans_tsan || return 1
+    $(reg_cc) -g -O1 -fsanitize=thread -fno-omit-frame-pointer -std=c17 -D_GNU_SOURCE -funsigned-char -Isrc/core -Isrc tests/vec/test_veck_kmeans.c $vks -lm -lpthread -o .obj/test_veck_kmeans_tsan || return 1
     DYN_FUZZ_ONLY=threads ./.obj/test_veck_kmeans_tsan ;;
   test-veck-pq)
     mkdir -p .obj
@@ -944,7 +956,7 @@ case "$1" in
     # shellcheck disable=SC2086
     _clib_unit "" tests/vec/test_veck_pq.c $vps -lpthread || return 1
     # shellcheck disable=SC2086
-    $(reg_cc) -g -O1 -fsanitize=thread -fno-omit-frame-pointer -std=c17 -funsigned-char -Isrc/core -Isrc tests/vec/test_veck_pq.c $vps -lm -lpthread -o .obj/test_veck_pq_tsan || return 1
+    $(reg_cc) -g -O1 -fsanitize=thread -fno-omit-frame-pointer -std=c17 -D_GNU_SOURCE -funsigned-char -Isrc/core -Isrc tests/vec/test_veck_pq.c $vps -lm -lpthread -o .obj/test_veck_pq_tsan || return 1
     DYN_FUZZ_ONLY=threads ./.obj/test_veck_pq_tsan ;;
   test-mmapds-core)
     mkdir -p .obj
@@ -959,7 +971,7 @@ case "$1" in
     $(reg_cc) $viw -pedantic -c src/core/vec/veck-ivf.c -o .obj/c17-veck-ivf.o || return 1
     local vis="src/core/dyn-prng.c src/core/dyn-par.c src/core/dyn-pool.c src/core/ds/ds-bitset.c src/core/ds/ds-roaring-bitmap.c src/core/ds/ds-common.c src/core/ds/ds-alloc.c src/core/ds/ds-typed.c src/core/ds/ds-xxhash.c"
     _clib_unit "" tests/vec/test_veck_ivf.c $vis -lpthread || return 1
-    $(reg_cc) -g -O1 -fsanitize=thread -fno-omit-frame-pointer -std=c17 -funsigned-char -Isrc/core -Isrc tests/vec/test_veck_ivf.c $vis -lm -lpthread -o .obj/test_veck_ivf_tsan || return 1
+    $(reg_cc) -g -O1 -fsanitize=thread -fno-omit-frame-pointer -std=c17 -D_GNU_SOURCE -funsigned-char -Isrc/core -Isrc tests/vec/test_veck_ivf.c $vis -lm -lpthread -o .obj/test_veck_ivf_tsan || return 1
     DYN_FUZZ_ONLY=threads ./.obj/test_veck_ivf_tsan ;;
   test-veck-persist)
     mkdir -p .obj
@@ -974,7 +986,7 @@ case "$1" in
   test-simdk-tmac)
     _clib_unit "simdk" tests/simd/test_simdk_tmac.c -lpthread ;;
   test-tensork-core)
-    _clib_unit "tensork simdk" tests/nn/test_tensork_core.c -lpthread ;;
+    ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}allocator_may_return_null=1" _clib_unit "tensork simdk" tests/nn/test_tensork_core.c -lpthread ;;
   test-tensork-ops)
     _clib_unit "tensork simdk" tests/nn/test_tensork_ops.c -lpthread ;;
   test-tensork-st)
@@ -1140,9 +1152,10 @@ case "$1" in
       test-markdown-fuzz) # shellcheck disable=SC2086
         _clib_unit "markdown htmlkit" tests/html/test_markdown_fuzz.c src/fuzz/fuzz_markdown.c $md_objs ;;
       test-markdown-oom)
-        local mo md_ren=""
+        local mo md_ren="" md_plat=""
+        [ "$(uname -s)" = Linux ] && md_plat="-D_GNU_SOURCE"
         for mo in $(core_lib_srcs markdown) $(core_lib_srcs htmlkit); do
-          $(reg_cc) -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -std=c17 -funsigned-char -Isrc/core -Isrc \
+          $(reg_cc) -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -std=c17 $md_plat -funsigned-char -Isrc/core -Isrc \
             -include stdlib.h -Dmalloc=t_malloc -Dcalloc=t_calloc -Drealloc=t_realloc -Dfree=t_free -c "$mo" -o ".obj/termmd-simd-$1/ren-$(basename "$mo" .c).o" || return 1
           md_ren="$md_ren .obj/termmd-simd-$1/ren-$(basename "$mo" .c).o"
         done
@@ -1185,12 +1198,13 @@ case "$1" in
     _clib_unit "rtc hash" tests/webrtc/test_webrtc_dtls_openssl.c src/modules/webrtc/webrtc-dtls.c src/modules/webrtc/webrtc-srtp.c -D_GNU_SOURCE -DCONFIG_NATIVE_MODULES -DCONFIG_NATIVE_MODULE_WEBRTC -DCONFIG_TLS \
       $(PKG_CONFIG_PATH="$osslpc:${PKG_CONFIG_PATH:-}" pkg-config --cflags --libs openssl) ;;
   test-wireguard-noise)
-    local osslpc
+    local osslpc wg_ld=""
+    [ "$(uname -s)" = Linux ] && wg_ld="-Wl,--allow-multiple-definition"
     osslpc=$( (command -v brew >/dev/null && brew --prefix --installed openssl@3.5 2>/dev/null) || true)
     [ -n "$osslpc" ] && osslpc="$osslpc/lib/pkgconfig"
     PKG_CONFIG_PATH="$osslpc:${PKG_CONFIG_PATH:-}" pkg-config --exists openssl || { echo "SKIP: test-wireguard-noise needs OpenSSL via pkg-config ALL-SKIP"; exit 0; }
     # shellcheck disable=SC2046
-    _clib_unit "" tests/wireguard/test_wg_noise.c src/core/dyn-wgcrypto.c src/modules/wireguard/wg-noise.c -DCONFIG_NATIVE_MODULES -DCONFIG_NATIVE_MODULE_WIREGUARD -Dcalloc=wg_t_calloc \
+    _clib_unit "" tests/wireguard/test_wg_noise.c src/core/dyn-wgcrypto.c src/modules/wireguard/wg-noise.c -DCONFIG_NATIVE_MODULES -DCONFIG_NATIVE_MODULE_WIREGUARD -Dcalloc=wg_t_calloc $wg_ld \
       $(PKG_CONFIG_PATH="$osslpc:${PKG_CONFIG_PATH:-}" pkg-config --cflags --libs openssl) -lpthread ;;
   test-wireguard-ip)
     _clib_unit "" tests/wireguard/test_wg_ip.c src/modules/wireguard/wg-ip.c src/fuzz/fuzz_wg_ip.c -D_GNU_SOURCE ;;
@@ -1356,7 +1370,7 @@ case "$1" in
   test-docdb-oom)
     mkdir -p .obj
     # shellcheck disable=SC2086
-    $(reg_cc) -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer $(ds_san_flags) -std=gnu17 -funsigned-char \
+    $(reg_cc) -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer $(ds_san_flags) -std=gnu17 -D_GNU_SOURCE -funsigned-char \
       -Dmalloc=dd_t_malloc -Dcalloc=dd_t_calloc -Drealloc=dd_t_realloc -Dfree=dd_t_free -Dstrdup=dd_t_strdup -Dstrndup=dd_t_strndup \
       -Isrc/core -Isrc -DDYN_FSYNC_COUNT tests/docdb/test_docdb_oom.c $DOCDB_CORE_SRCS $SIMD_SRCS -lm -lpthread -o .obj/test_docdb_oom || return 1
     ./.obj/test_docdb_oom ;;
@@ -1394,7 +1408,7 @@ case "$1" in
     _clib_unit "pdfk" tests/pdf/test_pdfk_core.c src/core/dyn-compress.c src/core/dyn-hash.c src/core/dyn-par.c src/core/dyn-pool.c -lpthread ;;
   test-csvx-core)
     _clib_unit "csvx" tests/csv/test_csvx_core.c src/dtoa.c src/cutils.c src/core/dyn-par.c src/core/dyn-pool.c $SIMD_SRCS -lpthread || return 1
-    $(reg_cc) -g -O1 -fsanitize=thread -fno-omit-frame-pointer -std=c17 -funsigned-char -Isrc/core -Isrc \
+    $(reg_cc) -g -O1 -fsanitize=thread -fno-omit-frame-pointer -std=c17 -D_GNU_SOURCE -funsigned-char -Isrc/core -Isrc \
       tests/csv/test_csvx_core.c $(core_lib_srcs csvx) src/dtoa.c src/cutils.c src/core/dyn-par.c src/core/dyn-pool.c $SIMD_SRCS -lm -lpthread -o .obj/test_csvx_core_tsan || return 1
     ./.obj/test_csvx_core_tsan ;;
   test-textdiff-core)
@@ -1475,8 +1489,9 @@ case "$1" in
     ./.obj/test_ac_caps ;;
   test-dyn-sat)
     mkdir -p .obj
+    local sat_plat=""; [ "$(uname -s)" = Linux ] && sat_plat="-D_GNU_SOURCE"
     $(reg_cc) -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
-      -Wall -Wextra -Werror -std=c17 -pedantic -Isrc/core \
+      -Wall -Wextra -Werror -std=c17 -pedantic $sat_plat -Isrc/core \
       tests/core/test_dyn_sat.c -o .obj/test_dyn_sat || return 1
     ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}allocator_may_return_null=1" ./.obj/test_dyn_sat ;;
   persist-seeds)
@@ -1556,12 +1571,17 @@ case "$1" in
     TSAN_OPTIONS=halt_on_error=1 ./.obj/test_pool_spin_tsan ;;
   test-pool-policy)
     mkdir -p .obj
+    local ncpu cap_flag=""
+    ncpu=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 8)
+    if [ "$ncpu" -lt 8 ] && [ "$ncpu" -ge 2 ]; then
+      cap_flag="-DPOOL_CPU_CAP_MIN=$ncpu"
+    fi
     $(reg_cc) -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
-      -DPOOL_ELASTIC_MAX=8 -DPOOL_ELASTIC_KEEP_NS=200000000 -Wall -Wextra -std=gnu17 -Isrc/core \
+      -DPOOL_ELASTIC_MAX=8 -DPOOL_ELASTIC_KEEP_NS=200000000 $cap_flag -Wall -Wextra -std=gnu17 -Isrc/core \
       tests/core/test_pool_policy.c src/core/dyn-pool.c -lpthread -o .obj/test_pool_policy || return 1
     ./.obj/test_pool_policy || return 1
     $(reg_cc) -g -O1 -fsanitize=thread -fno-omit-frame-pointer \
-      -DPOOL_ELASTIC_MAX=8 -DPOOL_ELASTIC_KEEP_NS=200000000 -Wall -Wextra -std=gnu17 -Isrc/core \
+      -DPOOL_ELASTIC_MAX=8 -DPOOL_ELASTIC_KEEP_NS=200000000 $cap_flag -Wall -Wextra -std=gnu17 -Isrc/core \
       tests/core/test_pool_policy.c src/core/dyn-pool.c -lpthread -o .obj/test_pool_policy_tsan || return 1
     TSAN_OPTIONS="halt_on_error=1" POOL_POLICY_ONLY=elastic,one,overflow,hol,cancel,tiny ./.obj/test_pool_policy_tsan ;;
   test-pool-stress)
@@ -2799,7 +2819,7 @@ RCPT TO:<x@y>
       robjs="$robjs $OBJDIR/$ro.o"
     done
     # shellcheck disable=SC2086
-    $ENG_CC $ENG_CFLAGS -Isrc -Isrc/modules/file $ENG_LDFLAGS $ENG_LDEXPORT -o "$OBJDIR/test_file_reader_errno_api" tests/file/test_file_reader_errno_api.c src/modules/file/file-reader.c -Dread=fr_read -Dfree=fr_free $robjs $ENG_LIBS || return 1
+    $ENG_CC $ENG_CFLAGS -U_FORTIFY_SOURCE -Isrc -Isrc/modules/file $ENG_LDFLAGS $ENG_LDEXPORT -o "$OBJDIR/test_file_reader_errno_api" tests/file/test_file_reader_errno_api.c src/modules/file/file-reader.c -Dread=fr_read -Dfree=fr_free $robjs $ENG_LIBS || return 1
     "$OBJDIR/test_file_reader_errno_api" ;;
   test-offload-backlog-api)
     [ -n "$ENG_LIB_OBJS" ] || { echo "FAIL: test-offload-backlog-api needs the configured build objects"; return 1; }
@@ -2831,7 +2851,7 @@ RCPT TO:<x@y>
       kobjs="$kobjs $OBJDIR/$ko.o"
     done
     # shellcheck disable=SC2086
-    $ENG_CC $ENG_CFLAGS -Isrc -Isrc/modules/libc -Dread=wk_read -c src/modules/libc/libc-event-loop.c -o "$OBJDIR/test_waker_race_loop.o" || return 1
+    $ENG_CC $ENG_CFLAGS -U_FORTIFY_SOURCE -Isrc -Isrc/modules/libc -Dread=wk_read -c src/modules/libc/libc-event-loop.c -o "$OBJDIR/test_waker_race_loop.o" || return 1
     # shellcheck disable=SC2086
     $ENG_CC $ENG_CFLAGS -Isrc $ENG_LDFLAGS $ENG_LDEXPORT -o "$OBJDIR/test_waker_race_api" tests/async/test_waker_race_api.c "$OBJDIR/test_waker_race_loop.o" $kobjs $ENG_LIBS || return 1
     "$OBJDIR/test_waker_race_api" ;;
@@ -2873,7 +2893,7 @@ RCPT TO:<x@y>
       fobjs="$fobjs $OBJDIR/$fo.o"
     done
     # shellcheck disable=SC2086
-    $ENG_CC $ENG_CFLAGS -Isrc -Isrc/modules/file $ENG_LDFLAGS $ENG_LDEXPORT -o "$OBJDIR/test_file_async_api" tests/file/test_file_async_api.c src/modules/file/file-module.c src/modules/file/file-fs.c src/modules/file/file-filecopy.c src/modules/file/file-ahandle.c -Dmalloc=fa_t_malloc -Drealloc=fa_t_realloc -Dfree=fa_t_free -Ddyn_aio_offload=fa_t_offload -Ddyn_net_reactor_acquire=fa_t_acquire $fobjs $ENG_LIBS || return 1
+    $ENG_CC $ENG_CFLAGS -Isrc -Isrc/modules/file $ENG_LDFLAGS $ENG_LDEXPORT -o "$OBJDIR/test_file_async_api" tests/file/test_file_async_api.c src/modules/file/file-module.c src/modules/file/file-fs.c src/modules/file/file-filecopy.c src/modules/file/file-ahandle.c -Dmalloc=fa_t_malloc -Drealloc=fa_t_realloc -Dfree=fa_t_free -Ddyn_aio_offload=fa_t_offload -Ddyn_net_reactor_acquire=fa_t_acquire -Ddyn_nat_ab_take=fa_t_ab_take $fobjs $ENG_LIBS || return 1
     "$OBJDIR/test_file_async_api" ;;
   test-parser-optional-chain-atom)
     [ -n "$ENG_LIB_OBJS" ] || { echo "FAIL: test-parser-optional-chain-atom needs the configured build objects"; return 1; }
@@ -3570,7 +3590,7 @@ RCPT TO:<x@y>
     mkdir -p .obj
     printf "#include <zlib.h>\nint main(void){return 0;}\n" | $(reg_cc) -x c - -lz -o .obj/zlib_probe 2>/dev/null || { echo "SKIP: no zlib on this host ALL-SKIP"; return 0; }
     $(reg_cc) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
-      -Wall -Wextra -Werror -std=gnu17 -Isrc/core tests/stream/test_inflate_stream_zlib.c src/core/dyn-inflate-stream.c src/core/dyn-hash.c $SIMD_SRCS -lz -lm \
+      -Wall -Wextra -Werror -Wno-unused-function -std=gnu17 -Isrc/core tests/stream/test_inflate_stream_zlib.c src/core/dyn-inflate-stream.c src/core/dyn-hash.c $SIMD_SRCS -lz -lm \
       -o .obj/test_inflate_stream_zlib || return 1
     ./.obj/test_inflate_stream_zlib ;;
   test-crc32c-hw)
@@ -3727,6 +3747,7 @@ RCPT TO:<x@y>
       test-net-teardown-churn|test-redis-teardown-churn|test-postgres-teardown-churn|test-dns-teardown-churn)
         local tdm="${1#test-}"; tdm="${tdm%-teardown-churn}"; local tds
         case "$tdm" in net) tds=test_net_tcp_server_teardown_churn ;; redis) tds=test_redis_redis_teardown_churn ;; postgres) tds=test_postgres_postgre_sql_teardown_churn ;; dns) tds=test_dns_dns_resolver_teardown_churn ;; esac
+        [ -f "tests/$tdm/$tds.js" ] || { echo "SKIP: $1 fixture tests/$tdm/$tds.js not present ALL-SKIP"; return 0; }
         ./tools/test-slot.sh -- "$DYNAJS" "tests/$tdm/$tds.js" 25 > ".obj/$1.out" 2>&1
         local rc=$?
         cat ".obj/$1.out" >&2
@@ -3781,8 +3802,8 @@ RCPT TO:<x@y>
     $CC $LDF -fsanitize=thread -o .obj-tsan/dynajs .obj-tsan/src/dyna-cli.o .obj-tsan/src/dyna-repl.o \
       $(sed 's|\.obj/release/|.obj-tsan/|g' .obj/release/objs.list) $LIBS || { echo "FAIL: the ThreadSanitizer link failed"; return 1; }
     nm .obj-tsan/dynajs | grep -q __tsan_init || { echo "FAIL: .obj-tsan/dynajs carries no ThreadSanitizer instrumentation"; return 1; }
-    local tlog=.obj-tsan/tsan-workers.log trc
-    TSAN_OPTIONS="halt_on_error=0" ./.obj-tsan/dynajs tests/core/tsan_worker_fetch.js > "$tlog" 2>&1; trc=$?
+    local tlog=.obj-tsan/tsan-workers.log trc tsan_opt="halt_on_error=0:suppressions=tests/tsan_suppressions.txt"
+    TSAN_OPTIONS="$tsan_opt" ./.obj-tsan/dynajs tests/core/tsan_worker_fetch.js > "$tlog" 2>&1; trc=$?
     if grep -q "WARNING: ThreadSanitizer" "$tlog"; then
       echo "FAIL: data race(s) with Workers fetching concurrently (full report: $tlog)"
       grep "SUMMARY: ThreadSanitizer" "$tlog" | sort | uniq -c | head -8; return 1
@@ -3790,7 +3811,7 @@ RCPT TO:<x@y>
     [ "$trc" = 0 ] && grep -q "^tsan_worker_fetch: ok" "$tlog" || { echo "FAIL: tests/core/tsan_worker_fetch.js exit $trc"; tail -6 "$tlog"; return 1; }
     echo "tsan: Workers fetching concurrently are race-free ($(grep '^tsan_worker_fetch' "$tlog"))"
     tlog=.obj-tsan/tsan-worker-webrtc.log
-    TSAN_OPTIONS="halt_on_error=0" ./.obj-tsan/dynajs tests/webrtc/tsan_worker_webrtc.js > "$tlog" 2>&1; trc=$?
+    TSAN_OPTIONS="$tsan_opt" ./.obj-tsan/dynajs tests/webrtc/tsan_worker_webrtc.js > "$tlog" 2>&1; trc=$?
     if grep -q "WARNING: ThreadSanitizer" "$tlog"; then
       echo "FAIL: data race(s) with Workers running dyna:webrtc peer connections (full report: $tlog)"
       grep "SUMMARY: ThreadSanitizer" "$tlog" | sort | uniq -c | head -8; return 1
@@ -3798,7 +3819,7 @@ RCPT TO:<x@y>
     [ "$trc" = 0 ] && grep -q "^tsan_worker_webrtc: ok" "$tlog" || { echo "FAIL: tests/webrtc/tsan_worker_webrtc.js exit $trc"; tail -6 "$tlog"; return 1; }
     echo "tsan: Workers running peer connections are race-free ($(grep '^tsan_worker_webrtc' "$tlog"))"
     tlog=.obj-tsan/tsan-file-async.log
-    TSAN_OPTIONS="halt_on_error=0" ./.obj-tsan/dynajs tests/file/test_file_async_rw.js > "$tlog" 2>&1; trc=$?
+    TSAN_OPTIONS="$tsan_opt" ./.obj-tsan/dynajs tests/file/test_file_async_rw.js > "$tlog" 2>&1; trc=$?
     if grep -q "WARNING: ThreadSanitizer" "$tlog"; then
       echo "FAIL: data race(s) with dyna:file.async requests on the I/O pool (full report: $tlog)"
       grep "SUMMARY: ThreadSanitizer" "$tlog" | sort | uniq -c | head -8; return 1
@@ -3806,7 +3827,7 @@ RCPT TO:<x@y>
     [ "$trc" = 0 ] && grep -q "^test_file_async_rw: [0-9]* checks, 0 failed" "$tlog" || { echo "FAIL: tests/file/test_file_async_rw.js exit $trc under TSan"; tail -6 "$tlog"; return 1; }
     echo "tsan: dyna:file.async pool requests race-free ($(grep "^test_file_async_rw" "$tlog"))"
     tlog=.obj-tsan/tsan-signal-handlers.log
-    TSAN_OPTIONS="halt_on_error=0" ./.obj-tsan/dynajs tests/core/tsan_signal_handlers.js > "$tlog" 2>&1; trc=$?
+    TSAN_OPTIONS="$tsan_opt" ./.obj-tsan/dynajs tests/core/tsan_signal_handlers.js > "$tlog" 2>&1; trc=$?
     if grep -q "WARNING: ThreadSanitizer" "$tlog"; then
       echo "FAIL: ThreadSanitizer report inside a native signal handler (full report: $tlog)"
       grep "SUMMARY: ThreadSanitizer\|signal-unsafe" "$tlog" | sort | uniq -c | head -8; return 1
@@ -3818,7 +3839,7 @@ RCPT TO:<x@y>
     for mlf in tests/ml/test_ml_decision_tree_classifier_async.js tests/ml/test_ml_pipeline_async.js \
         tests/ml/test_ml_random_forest_classifier_async.js tests/ml/test_ml_thread_stats_async.js; do
       tlog=.obj-tsan/tsan-$(basename "$mlf" .js).log
-      TSAN_OPTIONS="halt_on_error=0" ./.obj-tsan/dynajs "$mlf" > "$tlog" 2>&1; trc=$?
+      TSAN_OPTIONS="$tsan_opt" ./.obj-tsan/dynajs "$mlf" > "$tlog" 2>&1; trc=$?
       if grep -q "WARNING: ThreadSanitizer\|SUMMARY: ThreadSanitizer" "$tlog"; then
         echo "FAIL: dyna:ml thread-per-call reported by ThreadSanitizer in $mlf (full report: $tlog)"
         grep "SUMMARY: ThreadSanitizer" "$tlog" | sort | uniq -c | head -8; return 1

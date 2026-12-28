@@ -172,7 +172,7 @@ must(crc32c(new TextEncoder().encode("123456789")), 0xe3069283, "crc32c");
 must(adler32(new TextEncoder().encode("Wikipedia")), 0x11e60398, "adler32");
 
 // the reference digests are plain JS: under a sanitizer fewer inputs keep the suite inside its time limit
-const inputs = corpus(0x5eed02, { dense: sanScale(290, 40), max: 8192, perShape: sanScale(6, 1), big: [65535, 65537] });
+const inputs = corpus(0x5eed02, { dense: sanScale(290, 40), max: sanScale(8192, 1024), perShape: sanScale(6, 1), big: sanScale([65535, 65537], [4095, 4097]) });
 const r = rng(5);
 const rand = (n) => Uint8Array.from({ length: n }, () => r() & 255);
 const cases = inputs.map((u, i) => {

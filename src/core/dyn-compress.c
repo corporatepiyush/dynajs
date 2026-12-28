@@ -4420,7 +4420,7 @@ static int dyn_lz4_frame_build_par(const uint8_t* src, size_t len, int chain,
             goto done;
         total += 4 + (x.blk[i].len >= chunk ? chunk : x.blk[i].len);
     }
-    if (dyn_ob_reserve(&o, total) < 0 || dyn_ob_ensure(&o, total))
+    if (dyn_ob_reserve(&o, total) < 0 || dyn_ob_ensure(&o, total) || !o.buf)
         goto done;
     dyn_put32le(o.buf, DYN_LZ4F_MAGIC);
     memcpy(o.buf + 4, desc, 3);
@@ -5006,10 +5006,12 @@ int dyn_defs_run(dyn_defs_t* s, const uint8_t* in, size_t n, int finish,
         size_t k = DYN_DS_CAP - s->len;
         if (k > n)
             k = n;
-        memcpy(s->buf + s->len, in, k);
-        s->len += k;
-        in += k;
-        n -= k;
+        if (k) {
+            memcpy(s->buf + s->len, in, k);
+            s->len += k;
+            in += k;
+            n -= k;
+        }
         if (s->len - s->pos >= DYN_DS_REG + DYN_DS_LOOK) {
             if (dyn_defs_block(s, s->pos + DYN_DS_REG, 0, out, olen, ocap) < 0)
                 return -1;

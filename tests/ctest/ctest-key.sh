@@ -162,7 +162,12 @@ observe() {
 cmd_cc() {
   name=$1; shift
   real=$(PATH=$CTK_ORIG_PATH command -v "$name") || { echo "ctest-key: no $name" >&2; exit 127; }
-  if [ -n "${CTK_COV:-}" ]; then "$real" "$@" -fprofile-instr-generate -fcoverage-mapping -Wno-unused-command-line-argument
+  if [ -n "${CTK_COV:-}" ]; then
+    if [ "$(uname -s)" = Linux ]; then
+      "$real" "$@" -fprofile-instr-generate -fcoverage-mapping -mllvm -runtime-counter-relocation -Wno-unused-command-line-argument
+    else
+      "$real" "$@" -fprofile-instr-generate -fcoverage-mapping -Wno-unused-command-line-argument
+    fi
   else "$real" "$@"; fi
   rc=$?
   if [ -n "${CTK_OUTPUTS:-}" ]; then

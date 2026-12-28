@@ -45,10 +45,10 @@ static const char* const cases[][2] = {
 };
 
 static const char* const class_mods[] = {
-    "ai", "args", "asn1", "async", "bench", "bytes", "compress", "config", "crypto", "csv", "dataframe", "decimal",
-    "dkim", "encoding", "file", "ftp", "graph", "hash", "html", "http", "json", "log", "matcher", "mathx", "metrics",
+    "args", "asn1", "async", "bench", "bytes", "compress", "config", "crypto", "csv", "dataframe", "decimal",
+    "dkim", "encoding", "file", "ftp", "hash", "html", "http", "json", "log", "matcher", "mathx", "metrics",
     "ml", "netip", "nlp", "oauth2", "otp", "posix", "postgres", "protobuf", "proxy", "pty", "random", "schema",
-    "scrape", "semver", "serialize", "sftp", "simd", "sqlite", "structures", "svg", "sys", "term", "time",
+    "scrape", "semver", "serialize", "sftp", "simd", "sqlite", "svg", "sys", "term", "time",
     "unicode", "url", "uuid", "validate", "vec", "webrtc", "wireguard", "xml", "yaml", "dns", "docdb", "net", "redis", "imap", "pop3", "smtp", "ssh", "nn", "cron", "jobqueue",
 };
 

@@ -333,9 +333,12 @@ static void mdl_edit(mdl_t* m, size_t pos, size_t ndel, const uint8_t* ins, size
     uint8_t* nt = (uint8_t*)lm_alloc(m->n - ndel + nins + 1);
     uint8_t* old = mdl_dup(m->t, m->n);
     size_t oldn = m->n, cur0 = m->cur, nn = m->n - ndel + nins;
-    memcpy(nt, m->t, pos);
-    memcpy(nt + pos, ins, nins);
-    memcpy(nt + pos + nins, m->t + pos + ndel, m->n - pos - ndel);
+    if (pos)
+        memcpy(nt, m->t, pos);
+    if (nins)
+        memcpy(nt + pos, ins, nins);
+    if (m->n - pos - ndel)
+        memcpy(nt + pos + nins, m->t + pos + ndel, m->n - pos - ndel);
     free(m->t);
     m->t = nt;
     m->n = nn;

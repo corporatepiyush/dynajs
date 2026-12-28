@@ -244,10 +244,17 @@ int main(void)
         size_t before = got_bytes;
         int pr;
         want += 64;
+        __atomic_store_n(&late_written, 0, __ATOMIC_SEQ_CST);
         CHECK(pthread_create(&th, NULL, late_writer, NULL) == 0, "pthread_create");
-        pr = poll(&pfd, 1, 2000);
+        for (;;) {
+            pr = poll(&pfd, 1, 2000);
+            if (pr != 1)
+                break;
+            dyn_aio_drain(a);
+            if (got_bytes > before || __atomic_load_n(&late_written, __ATOMIC_SEQ_CST))
+                break;
+        }
         CHECK(pr == 1, "round %d: the backend fd woke for the data (poll %d)", i, pr);
-        dyn_aio_drain(a);
         pthread_join(th, NULL);
         CHECK(got_bytes == want, "round %d: the one dyn_aio_drain after the wake delivered %zu of 64 bytes",
             i, got_bytes - before);

@@ -69,7 +69,8 @@ static void test_frontmatter(void)
     fm("+++\ntitle = 1\n+++\nb", "toml", "title = 1", "b");
     fm(";;;\n{\"a\":1}\n;;;\n", "json", "{\"a\":1}", "");
     fm("---\r\na: 1\r\n---\r\nbody\r\n", "yaml", "a: 1", "body\r\n");
-    fm("  ---  \nk: v\n ---\nrest", "yaml", "k: v", "rest");
+    fm("---  \nk: v\n---  \nrest", "yaml", "k: v", "rest");
+    fm("  ---  \nk: v\n ---\nrest", NULL, NULL, NULL);
     fm("---\n---\nonly body", "yaml", "", "only body");
     fm("---\na: 1\n", NULL, NULL, NULL);
     fm("----\na\n----\n", NULL, NULL, NULL);

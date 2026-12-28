@@ -112,6 +112,8 @@ int csvx_buf_reserve(CsvxBuf* b, size_t extra);
 
 static inline int csvx_buf_put(CsvxBuf* b, const char* s, size_t n)
 {
+    if (!n)
+        return 0;
     if (csvx_buf_reserve(b, n))
         return -1;
     memcpy(b->p + b->len, s, n);

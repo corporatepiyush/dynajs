@@ -401,7 +401,7 @@ static void test_files(void)
     const uint8_t* bytes;
     size_t blen, i;
     if (!tmp || !*tmp)
-        tmp = ".";
+        tmp = "/tmp";
     snprintf(dir, sizeof dir, "%s/test_st_XXXXXX", tmp);
     if (!mkdtemp(dir)) {
         FK_CHECK(0, "mkdtemp");
@@ -478,7 +478,7 @@ static void test_files(void)
         FK_CHECK(tk_st_file_open(p2, 0, &x, &err) < 0 && !x, "bad JSON file");
         FK_CHECK(tk_st_file_open(p2, 1, &x, &err) < 0 && !x, "bad JSON file, copy mode");
         snprintf(p2, sizeof p2, "%s/ln", dir);
-        if (symlink(path, p2) == 0) {
+        if (symlink("m.safetensors", p2) == 0) {
             FK_CHECK(tk_st_file_open(p2, 0, &x, &err) == TK_OK && x, "a symlink to a regular file is followed");
             tk_st_file_release(x);
         }

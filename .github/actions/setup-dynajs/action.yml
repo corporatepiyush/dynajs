@@ -17,7 +17,7 @@ runs:
         set -euo pipefail
         PKGS="libzstd1 libbrotli1 liburing2 lz4 zip unzip dash gawk"
         if [ "${{ inputs.mode }}" != "runtime" ]; then
-          PKGS="$PKGS libzstd-dev libbrotli-dev liburing-dev pkg-config make perl binutils rsync file gdb"
+          PKGS="$PKGS libzstd-dev libbrotli-dev liburing-dev zlib1g-dev pkg-config make perl binutils rsync file gdb"
         fi
         if [ "${{ inputs.mode }}" != "build" ]; then
           PKGS="$PKGS redis-server postgresql postgresql-client openssh-client python3-pip time"
@@ -39,11 +39,9 @@ runs:
         fi
         if [ "${{ inputs.mode }}" = "full" ]; then
           if ! [ -x /usr/local/bin/tsc ] && ! [ -x /usr/bin/tsc ]; then
-            sudo npm install -g --silent typescript
-            TSC_PATH="$(command -v tsc || true)"
-            if [ -n "$TSC_PATH" ] && [ ! -e /usr/local/bin/tsc ]; then
-              sudo ln -sfn "$TSC_PATH" /usr/local/bin/tsc
-            fi
+            mkdir -p "$HOME/.local/bin"
+            npm install -g --prefix "$HOME/.local" --silent typescript
+            sudo ln -sfn "$HOME/.local/bin/tsc" /usr/local/bin/tsc
           fi
         fi
 
@@ -76,7 +74,7 @@ runs:
         export HOMEBREW_NO_INSTALL_CLEANUP=1
         export HOMEBREW_NO_ANALYTICS=1
         eval "$("$BREW_BIN" shellenv)"
-        brew install --quiet llvm lld gcc
+        brew install --quiet llvm lld gcc binutils
 
         LLVM_BIN="$(brew --prefix llvm)/bin"
         LLD_BIN="$(brew --prefix lld)/bin"
@@ -86,7 +84,7 @@ runs:
         GXX_REAL="$(ls "$GCC_BIN"/g++-[0-9]* 2>/dev/null | sort -t- -k2 -n | tail -1 || true)"
 
         mkdir -p "$HOME/.local/bin"
-        for tool in clang clang++ llvm-symbolizer analyze-build; do
+        for tool in clang clang++ llvm-symbolizer llvm-profdata llvm-cov analyze-build; do
           if [ -x "$LLVM_BIN/$tool" ]; then
             ln -sfn "$LLVM_BIN/$tool" "$HOME/.local/bin/$tool"
           fi
@@ -102,7 +100,7 @@ runs:
         if [ -n "$GXX_REAL" ] && [ -x "$GXX_REAL" ]; then
           ln -sfn "$GXX_REAL" "$HOME/.local/bin/g++"
         fi
-        for tool in as ar ranlib nm objdump readelf strip; do
+        for tool in ld ld.bfd as ar ranlib nm objdump readelf strip; do
           if [ -x "$BINUTILS_BIN/$tool" ]; then
             ln -sfn "$BINUTILS_BIN/$tool" "$HOME/.local/bin/$tool"
           fi
@@ -110,9 +108,11 @@ runs:
 
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         echo "$LLVM_BIN" >> "$GITHUB_PATH"
+        echo "$BINUTILS_BIN" >> "$GITHUB_PATH"
         echo "Installed Linux compilers:"
         "$HOME/.local/bin/clang" --version | head -1
         "$HOME/.local/bin/gcc" --version | head -1
+        "$HOME/.local/bin/ld" --version | head -1
 
     - name: Cache Linux static SQLite & OpenSSL
       if: runner.os == 'Linux' && inputs.mode != 'runtime'
@@ -220,6 +220,7 @@ runs:
           echo "$LLVM_BIN" >> "$GITHUB_PATH"
           echo "$LLD_BIN" >> "$GITHUB_PATH"
         fi
+        echo "$(brew --prefix openssl@3.5)/bin" >> "$GITHUB_PATH"
         echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
 
         OSSL_PC="$(brew --prefix openssl@3.5)/lib/pkgconfig"

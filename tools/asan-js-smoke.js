@@ -23,6 +23,7 @@ const SLOW_SUITES = new Set([
     "tests/mathx/test_mathx_fn_spec.js",
     "tests/ml/test_ml_fn_spec.js",
     "tests/dataframe/test_dataframe_fn_spec.js",
+    "tests/anything/test_anything_ml_parametric_worst_case.js",
 ]);
 
 const cli = new Command({
@@ -161,7 +162,7 @@ if (!tasks.length) {
 const isLinux = sys.platform() === "linux";
 const asanBase = isLinux ? "detect_leaks=1:halt_on_error=1" : "detect_leaks=0:halt_on_error=1";
 const hasSupp = readOrNull("tests/asan_suppressions.txt") !== null;
-const asanOpts = (isLinux && hasSupp) ? `${asanBase}:suppressions=tests/asan_suppressions.txt` : asanBase;
+const asanOpts = asanBase;
 const ubsanOpts = "print_stacktrace=1:halt_on_error=1";
 
 const scratchRoot = `.agent-work/as${sys.pid()}`;
@@ -210,7 +211,7 @@ async function runSuite(task, idx) {
             env: {
                 ASAN_OPTIONS: asanOpts,
                 UBSAN_OPTIONS: ubsanOpts,
-                LSAN_OPTIONS: hasSupp ? "suppressions=tests/asan_suppressions.txt" : "",
+                LSAN_OPTIONS: hasSupp ? `suppressions=${ROOT}/tests/asan_suppressions.txt` : "",
                 DYNA_SAN: "1",
                 TMPDIR: `${ROOT}/${tmpDir}`,
             },

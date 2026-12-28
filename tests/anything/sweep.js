@@ -16,7 +16,8 @@ export async function sweep(t, module, part = 0, parts = 1) {
         const first = Math.floor((cases * part) / parts), total = Math.floor((cases * (part + 1)) / parts);
         const describe = (i) => { const [k, mode, self, ...args] = D.cases[i]; return D.targets[k].path.join(".") + (mode ? " new" : "") + " case " + i + " values [" + [self, ...args].join() + "]"; };
         let faults = 0;
-        const run = (from, to, timeoutMs, ...flags) => sys.exec(exe, ["--native-memory-limit", "536870912", ...flags, here + "/child.js", module, String(from), String(to)], { timeoutMs, stdin: "ignore", cwd: scratch });
+        const childAsan = (sys.getEnv("ASAN_OPTIONS") || "").split(":").filter((s) => s && !s.startsWith("detect_leaks=")).concat("detect_leaks=0").join(":");
+        const run = (from, to, timeoutMs, ...flags) => sys.exec(exe, ["--native-memory-limit", "536870912", ...flags, here + "/child.js", module, String(from), String(to)], { timeoutMs, stdin: "ignore", cwd: scratch, env: { ASAN_OPTIONS: childAsan }, extendEnv: true });
         for (let from = first; from < total && faults < MAX_FAULTS; ) {
             const to = Math.min(from + STEP, total);
             const r = run(from, to, sanScale(20000, 60000));

@@ -475,7 +475,7 @@ static void test_serialize(void)
         v.tmp = NULL;
         v.tcap = 0;
         CHECK(csvx_view_serialize(&v, &ov, &got) == 0, "iter %d: serialize failed", it);
-        CHECK(got.len == want.len && memcmp(got.p, want.p, got.len) == 0, "iter %d op %d: got [%.*s] want [%.*s] from [%.*s]",
+        CHECK(got.len == want.len && (!got.len || memcmp(got.p, want.p, got.len) == 0), "iter %d op %d: got [%.*s] want [%.*s] from [%.*s]",
             it, op, (int)got.len, got.p, (int)want.len, want.p, (int)in.len, in.p);
         free(v.tmp);
         csvx_free(&ix);

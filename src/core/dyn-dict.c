@@ -48,6 +48,8 @@ static int dd_ensure(dyn_outbuf_t* o, size_t extra)
 
 static int dd_put(dyn_outbuf_t* o, const uint8_t* p, size_t n)
 {
+    if (!n)
+        return 0;
     if (dd_ensure(o, n) < 0)
         return -1;
     memcpy(o->buf + o->len, p, n);

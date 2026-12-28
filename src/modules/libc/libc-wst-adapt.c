@@ -750,6 +750,16 @@ static void adp_settle(JSContext* ctx, JSValueConst rx, JSValueConst v, int is_r
         wst_rx_fail(ctx, rx);
 }
 
+static void adp_react(JSContext* ctx, JSValue p, JSValueConst rx)
+{
+    if (JS_IsException(p) || JS_PromiseReact(ctx, p, rx) < 0) {
+        if (!JS_IsException(p))
+            JS_PromiseMarkHandled(ctx, p);
+        wst_rx_fail(ctx, rx);
+    }
+    JS_FreeValue(ctx, p);
+}
+
 static void fdws_write_u(JSContext* ctx, JSValueConst data, SAdp* a, JSValueConst c, JSValueConst rx)
 {
     JSValueConst kv = a->v[0];
@@ -806,9 +816,7 @@ static void fdws_write_u(JSContext* ctx, JSValueConst data, SAdp* a, JSValueCons
     JS_FreeValue(ctx, e);
     return;
 react:
-    if (!JS_IsException(p))
-        JS_PromiseReact(ctx, p, rx);
-    JS_FreeValue(ctx, p);
+    adp_react(ctx, p, rx);
 }
 
 static void tows_write_u(JSContext* ctx, JSValueConst data, int argc, JSValueConst* argv, JSValueConst rx)
@@ -869,9 +877,7 @@ static void tows_write_u(JSContext* ctx, JSValueConst data, int argc, JSValueCon
     }
     p = wst_reject_exc(ctx);
 react:
-    if (!JS_IsException(p))
-        JS_PromiseReact(ctx, p, rx);
-    JS_FreeValue(ctx, p);
+    adp_react(ctx, p, rx);
 }
 
 static JSValue tows_close_rx(JSContext* ctx, JSValueConst data, int magic, int is_reject, JSValueConst arg)
