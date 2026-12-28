@@ -63,7 +63,7 @@ static int fz_before(const fz_job_t* a, const fz_job_t* b)
     return a->priority != b->priority ? a->priority > b->priority : a->id < b->id;
 }
 
-static void fz_model_lease(fz_job_t* m, int64_t now)
+static void fz_model_lease(fz_job_t* m, int64_t now, int strict)
 {
     int i;
     for (i = 0; i < FZ_MAX; i++) {
@@ -74,7 +74,11 @@ static void fz_model_lease(fz_job_t* m, int64_t now)
             j->state = JQ_DEADLETTER;
             j->at = now;
             j->seq++;
-        } else if (j->state == JQ_ACTIVE || j->state == JQ_DELAYED) {
+        } else if (j->state == JQ_ACTIVE) {
+            j->state = JQ_READY;
+            if (strict)
+                j->seq++;
+        } else if (j->state == JQ_DELAYED) {
             j->state = JQ_READY;
         }
     }
@@ -233,14 +237,14 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
     static fz_job_t m[FZ_MAX];
     fz_rep_t reps[FZ_REP];
     int64_t now = 1000, max_id = 0, order = 0;
-    int steps;
-    jq_store_t* s = jq_new(":memory:", "q", 0, 0);
+    int steps, strict = size > 0 && (data[0] & 1) != 0;
+    jq_store_t* s = jq_new_ex(":memory:", "q", 0, 0, strict);
     if (!s)
         return 0;
     memset(m, 0, sizeof m);
     memset(reps, 0, sizeof reps);
     for (steps = 0; steps < 200 && in.i < in.n; steps++) {
-        unsigned kind = fz_byte(&in) % 17, a = fz_byte(&in), b = fz_byte(&in);
+        unsigned kind = fz_byte(&in) % 22, a = fz_byte(&in), b = fz_byte(&in);
         fz_job_t *j = NULL, *e = NULL;
         jq_op_t op;
         int i;
@@ -298,7 +302,7 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
             op.want_next = 1;
             fz_run(s, &op);
             fz_model_tick(s, m, reps, now, &max_id);
-            fz_model_lease(m, now);
+            fz_model_lease(m, now, strict);
             FZ(op.next_in == fz_next_in(m, reps, now), "next_in");
             for (k = 0; k < (size_t)op.limit; k++) {
                 jq_row_t* r;
@@ -332,20 +336,24 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
             op.id = j->id;
             op.token = token;
             if (kind == 2) {
+                int ok = strict ? (live && j->state == JQ_ACTIVE && j->at > now) : (live && j->state != JQ_DEADLETTER);
                 op.kind = JQ_COMPLETE;
                 fz_run(s, &op);
-                FZ(op.result == (live && j->state != JQ_DEADLETTER), "complete");
+                FZ(op.result == ok, "complete");
                 if (op.result)
                     j->used = 0;
             } else if (kind == 3) {
+                int ok = strict ? (live && j->state == JQ_ACTIVE && j->at > now) : (live && j->state == JQ_ACTIVE);
                 op.kind = JQ_EXTEND;
                 op.lease_ms = 1 + a % 200;
                 fz_run(s, &op);
-                FZ(op.result == (live && j->state == JQ_ACTIVE), "extend");
+                FZ(op.result == ok, "extend");
                 if (op.result)
                     j->at = now + op.lease_ms;
             } else {
                 int64_t want = JQ_FAIL_STALE, delay;
+                int ok = strict ? (live && j->state == JQ_ACTIVE && j->at > now)
+                                : (live && (j->state == JQ_ACTIVE || j->state == JQ_READY));
                 op.kind = JQ_FAIL;
                 op.no_retry = (b >> 3) % 4 == 0;
                 op.has_delay = (b >> 5) & 1;
@@ -353,7 +361,7 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
                 op.backoff_ms = 30;
                 op.backoff_max_ms = 100;
                 fz_run(s, &op);
-                if (live && (j->state == JQ_ACTIVE || j->state == JQ_READY)) {
+                if (ok) {
                     int again = !op.no_retry && j->attempts < j->max;
                     delay = !again ? 0 : op.has_delay ? op.delay_ms : jq_backoff_ms(j->attempts, 30, 100, 0, 0);
                     j->state = !again ? JQ_DEADLETTER : delay ? JQ_DELAYED : JQ_READY;
@@ -452,7 +460,7 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
             op.id = j->id;
             op.token = token;
             fz_run(s, &op);
-            FZ(op.result == (token > 0 && token == j->seq && j->state == JQ_ACTIVE), "release");
+            FZ(op.result == (token > 0 && token == j->seq && j->state == JQ_ACTIVE && (!strict || j->at > now)), "release");
             if (op.result) {
                 j->state = JQ_READY;
                 j->attempts--;
@@ -495,6 +503,143 @@ int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size)
             fz_run(s, &op);
             FZ(op.result == reps[n].used, "unrepeat");
             reps[n].used = 0;
+        } else if (kind == 17) {
+            jq_item_t items[3];
+            char pays[3][4];
+            int k, cnt = 1 + (a % 3), free_slots = 0;
+            for (i = 0; i < FZ_MAX; i++)
+                if (!m[i].used)
+                    free_slots++;
+            if (free_slots < cnt)
+                continue;
+            memset(items, 0, sizeof items);
+            for (k = 0; k < cnt; k++) {
+                int kn = ((a + (unsigned)k) % 6) < 4 ? (int)((a + (unsigned)k) % 6) : -1;
+                pays[k][0] = (char)('a' + (b + (unsigned)k) % 26);
+                pays[k][1] = (char)('0' + k);
+                items[k].delay_ms = ((a >> k) & 1) ? 40 : 0;
+                items[k].priority = (int)((b + (unsigned)k) % 5) - 2;
+                items[k].max_attempts = 2;
+                items[k].data = pays[k];
+                items[k].data_len = 2;
+                if (kn >= 0) {
+                    items[k].key = fz_keys[kn].p;
+                    items[k].key_len = fz_keys[kn].n;
+                }
+            }
+            op.kind = JQ_ADD_MANY;
+            op.items = items;
+            op.nitems = (size_t)cnt;
+            op.max_attempts = 2;
+            fz_run(s, &op);
+            for (k = 0; k < cnt; k++) {
+                int kn = ((a + (unsigned)k) % 6) < 4 ? (int)((a + (unsigned)k) % 6) : -1;
+                int slot = -1;
+                e = NULL;
+                for (i = 0; i < FZ_MAX; i++) {
+                    if (m[i].used && kn >= 0 && m[i].keyn == kn)
+                        e = &m[i];
+                    if (!m[i].used && slot < 0)
+                        slot = i;
+                }
+                if (e) {
+                    FZ(!op.item_res[k].added && op.item_res[k].id == e->id, "addMany held key");
+                } else {
+                    FZ(op.item_res[k].added && op.item_res[k].id > max_id && slot >= 0, "addMany new id");
+                    max_id = op.item_res[k].id;
+                    j = &m[slot];
+                    memset(j, 0, sizeof *j);
+                    j->used = 1;
+                    j->id = op.item_res[k].id;
+                    j->state = items[k].delay_ms ? JQ_DELAYED : JQ_READY;
+                    j->priority = items[k].priority;
+                    j->at = now + items[k].delay_ms;
+                    j->max = 2;
+                    j->keyn = kn;
+                    j->len = 2;
+                    memcpy(j->payload, pays[k], 2);
+                }
+            }
+        } else if (kind == 18) {
+            jq_item_t items[2];
+            fz_job_t* picked[2];
+            int k;
+            memset(items, 0, sizeof items);
+            for (k = 0; k < 2; k++) {
+                picked[k] = fz_pick(m, a + (unsigned)k * 7u);
+                if (picked[k]) {
+                    items[k].id = picked[k]->id;
+                    items[k].token = (b & (1u << k)) ? picked[k]->seq : picked[k]->last_token;
+                } else {
+                    items[k].id = max_id + 10 + k;
+                    items[k].token = 1;
+                }
+            }
+            op.kind = JQ_COMPLETE_MANY;
+            op.items = items;
+            op.nitems = 2;
+            fz_run(s, &op);
+            for (k = 0; k < 2; k++) {
+                fz_job_t* p = picked[k];
+                int live = p && p->used && items[k].token > 0 && items[k].token == p->seq;
+                int ok = strict ? (live && p->state == JQ_ACTIVE && p->at > now) : (live && p->state != JQ_DEADLETTER);
+                FZ(op.item_res[k].result == ok, "completeMany");
+                if (ok)
+                    p->used = 0;
+            }
+        } else if (kind == 19) {
+            int64_t limit = 1 + (a % 4), after = b % 3 ? (int64_t)(b % 16) : 0, moved = 0, last = after;
+            op.kind = JQ_RETRY_DEAD;
+            op.limit = limit;
+            op.after = after;
+            fz_run(s, &op);
+            while (moved < limit) {
+                j = NULL;
+                for (i = 0; i < FZ_MAX; i++)
+                    if (m[i].used && m[i].state == JQ_DEADLETTER && m[i].id > last && (!j || m[i].id < j->id))
+                        j = &m[i];
+                if (!j)
+                    break;
+                last = j->id;
+                j->state = JQ_READY;
+                j->attempts = 0;
+                j->at = now;
+                j->seq++;
+                moved++;
+            }
+            FZ(op.result == moved, "retryDead");
+        } else if (kind == 20) {
+            size_t want_reps = 0;
+            op.kind = JQ_LIST_REPEATS;
+            fz_run(s, &op);
+            for (i = 0; i < FZ_REP; i++)
+                if (reps[i].used)
+                    want_reps++;
+            FZ(op.nrepeats == want_reps, "listRepeats count");
+        } else if (kind == 21) {
+            jq_item_t items[2];
+            fz_job_t* picked[2];
+            int k;
+            memset(items, 0, sizeof items);
+            for (k = 0; k < 2; k++) {
+                picked[k] = fz_pick(m, a + (unsigned)k * 13u);
+                items[k].id = picked[k] && (b & (1u << k)) ? picked[k]->id : max_id + 1 + k;
+            }
+            op.kind = JQ_GET_MANY;
+            op.items = items;
+            op.nitems = 2;
+            fz_run(s, &op);
+            FZ(op.nrows == 2, "getMany nrows");
+            for (k = 0; k < 2; k++) {
+                if (!picked[k] || !(b & (1u << k))) {
+                    FZ(op.rows[k].id == 0, "getMany missing");
+                } else {
+                    FZ(op.rows[k].id == picked[k]->id
+                            && op.rows[k].state
+                                == (picked[k]->state == JQ_DELAYED && picked[k]->at <= now ? JQ_READY : picked[k]->state),
+                        "getMany match");
+                }
+            }
         } else {
             now += (int64_t)a * (b & 1 ? 3 : 1);
         }
