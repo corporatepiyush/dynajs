@@ -1,0 +1,448 @@
+name: CI Full Gate
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+jobs:
+  build:
+    name: Build & Hardening (${{ matrix.os }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-24.04
+            werror: "0"
+          - os: macos
+            runner: macos-15
+            werror: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: build
+
+      - name: Check dependency pins
+        run: sh tools/check-dep-pins.sh
+
+      - name: Build release (Clang), GCC, ASan+UBSan, and core tier
+        shell: bash
+        env:
+          WERROR: ${{ matrix.werror }}
+        run: |
+          set -euo pipefail
+          ./build.sh release
+          ./dynajs tools/static-checks.js --only hardening --fresh
+          bash tools/check-help-flags.sh ./dynajs
+          bash tools/check-binary-deps.sh ./dynajs
+          tests/ctest/run.sh so
+          ./build.sh gcc
+          ./build.sh san
+          ./build.sh core
+          rm -rf .agent-work
+
+      - name: Upload built binaries and metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: dynajs-bin-${{ matrix.os }}
+          retention-days: 3
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            dynajs
+            dynajs-core
+            tests/bjson.so
+            tests/park_sweep.so
+            .obj/release/flags.env
+            .obj/release/rules.mk
+            .obj/release/objs.list
+            .obj/release/.sig
+            .obj-gcc/dynajs
+            .obj-san/dynajs
+
+      - name: Cache release object files for downstream jobs
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .obj/release
+            .obj/repl_src.inc
+            libdynajs.a
+          key: ci-obj-rel-v1-${{ matrix.os }}-${{ github.sha }}-${{ github.run_id }}
+
+      - name: Cache ASan+UBSan object files for downstream jobs
+        uses: actions/cache/save@v4
+        with:
+          path: .obj-san
+          key: ci-obj-san-v1-${{ matrix.os }}-${{ github.sha }}-${{ github.run_id }}
+
+  static-and-analyzers:
+    name: Static Gates & Analyzers (${{ matrix.os }})
+    needs: [build]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-24.04
+          - os: macos
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: full
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dynajs-bin-${{ matrix.os }}
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            .obj/release
+            .obj/repl_src.inc
+            libdynajs.a
+          key: ci-obj-rel-v1-${{ matrix.os }}-${{ github.sha }}-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      - name: Restore execute bits
+        shell: bash
+        run: chmod +x ./dynajs ./dynajs-core .obj-gcc/dynajs .obj-san/dynajs
+
+      - name: Run cross-platform static checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          CHECKS="dts-bundle,dts-bundle-selftest,dts-tsc,no-comments,script-usage,script-usage-selftest,error-identifiers,error-identifiers-selftest,generated,generated-selftest,readme-examples,defects-selftest,repo-rules-selftest,fuzz-selftest,harden-selftest,bench-smoke-selftest,cparse-selftest,android-smoke-selftest,hardening,codegraph"
+          if [ "${{ matrix.os }}" = "macos" ]; then
+            CHECKS="$CHECKS,core-purity,ds-binding-purity,bench-smoke,readme-examples-selftest,harden"
+          fi
+          ./dynajs tools/static-checks.js --only "$CHECKS" --fresh
+
+      - name: Run full-tree GCC -fanalyzer gate (macOS baseline)
+        if: matrix.os == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t ALL_C < <(find src -name '*.c' ! -name '*.inc.c' ! -path 'src/fuzz/*' | LC_ALL=C sort)
+          sh tools/gcc-analyzer.sh "${ALL_C[@]}"
+
+      - name: Run strict PR-diff C gates (Clang/GCC -Werror, analyzers, DoD, sweep)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_REF="origin/${{ github.base_ref }}"
+          git fetch --no-tags --depth=1 origin "${{ github.base_ref }}" 2>/dev/null || true
+          mapfile -t CHANGED_C < <(git diff --name-only --diff-filter=ACM "$BASE_REF"...HEAD -- 'src/*.c' 'src/**/*.c' | grep -v '\.inc\.c$' | grep -v '^src/fuzz/' || true)
+          if [ "${#CHANGED_C[@]}" -eq 0 ]; then
+            echo "No non-fuzz C files changed in this PR; skipping PR-diff C gates."
+            exit 0
+          fi
+          echo "Strict PR-diff C gates on ${#CHANGED_C[@]} file(s): ${CHANGED_C[*]}"
+          ./dynajs tools/dod_scan.js scan "${CHANGED_C[@]}"
+          CSV="$(IFS=,; echo "${CHANGED_C[*]}")"
+          ./dynajs tools/sweep.js --files "$CSV"
+          sh tools/gcc-analyzer.sh "${CHANGED_C[@]}"
+          dash tools/analyze.sh both "${CHANGED_C[@]}"
+
+          # Strict -Werror compile check on every changed C file under both Clang and GCC
+          for f in "${CHANGED_C[@]}"; do
+            for rules in .obj/release/rules.mk .obj/analyzer/rules.mk; do
+              [ -f "$rules" ] || continue
+              cmd="$(gawk -v f="$f" 'index($0, ": " f) && /^\.obj[^:]*\.o:/ { getline; getline; getline; sub(/^[\t ]*@/, ""); print; exit }' "$rules")"
+              [ -n "$cmd" ] || continue
+              cmd="$(printf '%s' "$cmd" | gawk -v f="$f" '{ gsub(/-Wno-error/, ""); gsub(/-fanalyzer/, ""); gsub(/-MMD -MP -MF [^ ]+/, ""); gsub(/\$@/, "/dev/null"); gsub(/\$</, f); print }')"
+              echo "  strict -Werror ($rules): $f"
+              eval "$cmd -Werror"
+            done
+          done
+
+  blackbox-tests:
+    name: Black-Box Contract Suites (${{ matrix.os }})
+    needs: [build]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-24.04
+          - os: macos
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: runtime
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dynajs-bin-${{ matrix.os }}
+
+      - name: Run all black-box suites on Clang and GCC builds
+        shell: bash
+        env:
+          DYNA_COMPAT_ONLY: "1"
+        run: |
+          set -euo pipefail
+          chmod +x ./dynajs .obj-gcc/dynajs
+          echo "=== Black-box contract suites (Clang release) ==="
+          sh tests/blackbox/run.sh ./dynajs
+          echo "=== Black-box contract suites (GCC release) ==="
+          sh tests/blackbox/run.sh .obj-gcc/dynajs
+
+  js-tests:
+    name: JS Suites (${{ matrix.os }}, shard ${{ matrix.shard }}/4)
+    needs: [build]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-24.04
+            shard: 0
+          - os: linux
+            runner: ubuntu-24.04
+            shard: 1
+          - os: linux
+            runner: ubuntu-24.04
+            shard: 2
+          - os: linux
+            runner: ubuntu-24.04
+            shard: 3
+          - os: macos
+            runner: macos-15
+            shard: 0
+          - os: macos
+            runner: macos-15
+            shard: 1
+          - os: macos
+            runner: macos-15
+            shard: 2
+          - os: macos
+            runner: macos-15
+            shard: 3
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: runtime
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dynajs-bin-${{ matrix.os }}
+
+      - name: Run JS test shard ${{ matrix.shard }}/4
+        shell: bash
+        env:
+          DYNA_COMPAT_ONLY: "1"
+          DYNA_TEST_SERVICES_REQUIRED: "1"
+          RUN_SUITE_DB_SLOTS: "4"
+        run: |
+          set -euo pipefail
+          chmod +x ./dynajs tests/bjson.so tests/park_sweep.so
+          mkdir -p .obj
+          mapfile -t SHARD_SUITES < <(tests/suites.sh | awk -v i="${{ matrix.shard }}" -v n=4 '(NR - 1) % n == i')
+          echo "Running ${#SHARD_SUITES[@]} JS suites on ${{ matrix.os }} (shard ${{ matrix.shard }}/4)"
+          tools/run-tests-parallel.sh "${SHARD_SUITES[@]}"
+
+  c-tests:
+    name: C Unit & TSan Suites (${{ matrix.os }}, shard ${{ matrix.shard }}/3)
+    needs: [build]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-24.04
+            shard: 0
+          - os: linux
+            runner: ubuntu-24.04
+            shard: 1
+          - os: linux
+            runner: ubuntu-24.04
+            shard: 2
+          - os: macos
+            runner: macos-15
+            shard: 0
+          - os: macos
+            runner: macos-15
+            shard: 1
+          - os: macos
+            runner: macos-15
+            shard: 2
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: full
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dynajs-bin-${{ matrix.os }}
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            .obj/release
+            .obj/repl_src.inc
+            libdynajs.a
+          key: ci-obj-rel-v1-${{ matrix.os }}-${{ github.sha }}-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      - name: Run C test shard ${{ matrix.shard }}/3
+        shell: bash
+        env:
+          DYNA_COMPAT_ONLY: "1"
+        run: |
+          set -euo pipefail
+          chmod +x ./dynajs
+          NCPU="$( (command -v nproc >/dev/null 2>&1 && nproc) || sysctl -n hw.ncpu )"
+          mapfile -t SHARD_CTESTS < <(tests/ctest/run.sh list | awk -v i="${{ matrix.shard }}" -v n=3 '(NR - 1) % n == i')
+          echo "Running ${#SHARD_CTESTS[@]} C test targets on ${{ matrix.os }} (shard ${{ matrix.shard }}/3, P=$NCPU)"
+          P="$NCPU" tests/ctest/run.sh "${SHARD_CTESTS[@]}"
+
+  san-and-probes:
+    name: ASan+UBSan & OOM/Interrupt Probes (${{ matrix.os }})
+    needs: [build]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-24.04
+          - os: macos
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: full
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dynajs-bin-${{ matrix.os }}
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            .obj/release
+            .obj/repl_src.inc
+            libdynajs.a
+          key: ci-obj-rel-v1-${{ matrix.os }}-${{ github.sha }}-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: .obj-san
+          key: ci-obj-san-v1-${{ matrix.os }}-${{ github.sha }}-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      - name: Run ASan+UBSan C targets, OOM/interrupt probes, and ASan JS smoke
+        shell: bash
+        env:
+          DYNA_COMPAT_ONLY: "1"
+        run: |
+          set -euo pipefail
+          chmod +x ./dynajs .obj-san/dynajs tests/bjson.so tests/park_sweep.so
+          NCPU="$( (command -v nproc >/dev/null 2>&1 && nproc) || sysctl -n hw.ncpu )"
+
+          echo "=== 1. SAN_TARGETS under tests/ctest/run.sh --san ==="
+          mapfile -t SAN_LIST < <(awk '/^SAN_TARGETS="/,/^"/' tests/ctest/run.sh | tr -d '"' | grep -v '^SAN_TARGETS=' | grep .)
+          P="$NCPU" tests/ctest/run.sh --san "${SAN_LIST[@]}"
+
+          echo "=== 2. OOM & interrupt sweep probes ==="
+          mapfile -t PROBE_LIST < <(tests/ctest/run.sh list probes)
+          P="$NCPU" tests/ctest/run.sh "${PROBE_LIST[@]}"
+
+          echo "=== 3. ASan+UBSan JS smoke across all module directories ==="
+          MODS="$(find tests -mindepth 2 -maxdepth 2 -name 'test_*.js' | cut -d/ -f2 | sort -u | grep -vxE 'lib|ctest|ref|corpus|interop|blackbox|agent|sdl|ui|raylib|uring' | paste -sd, -)"
+          ./dynajs tools/asan-js-smoke.js --bin .obj-san/dynajs --jobs "$NCPU" --filter "$MODS"
+
+  linux-uring:
+    name: Linux io_uring Backend Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: full
+
+      - name: Build with IO_URING=1 and run io_uring + I/O suites
+        shell: bash
+        env:
+          WERROR: "0"
+          IO_URING: "1"
+          DYNA_COMPAT_ONLY: "1"
+          DYNA_TEST_SERVICES_REQUIRED: "1"
+          RUN_SUITE_DB_SLOTS: "4"
+        run: |
+          set -euo pipefail
+          ./build.sh release
+          tests/ctest/run.sh so
+          mapfile -t IO_SUITES < <(
+            printf '%s\n' tests/uring/test_*.js
+            tests/suites.sh tests/net tests/http tests/scrape tests/tls tests/oauth2 tests/sys tests/bytes tests/encoding tests/crypto
+          )
+          tools/run-tests-parallel.sh "${IO_SUITES[@]}"
+          NCPU="$(nproc)"
+          P="$NCPU" tests/ctest/run.sh test-aio-tls test-aio-echo test-uring-taskrun
+
+  ci-gate:
+    name: Full CI Gate (Linux + macOS)
+    if: always()
+    needs:
+      - build
+      - static-and-analyzers
+      - blackbox-tests
+      - js-tests
+      - c-tests
+      - san-and-probes
+      - linux-uring
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify all required CI jobs passed
+        shell: bash
+        env:
+          NEEDS_JSON: ${{ toJson(needs) }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$NEEDS_JSON" | jq -r 'to_entries[] | "  \(.key): \(.value.result)"'
+          printf '%s\n' "$NEEDS_JSON" | jq -e 'length > 0 and all(.[]; .result == "success")' >/dev/null || {
+            echo "FAIL: one or more CI gate jobs did not succeed" >&2
+            exit 1
+          }
+          echo "PASS: all Linux and macOS CI gate jobs succeeded"
