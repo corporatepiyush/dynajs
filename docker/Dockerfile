@@ -51,7 +51,7 @@ RUN apt-get update \
       gdb valgrind binutils file \
       libssl-dev liburing-dev zlib1g-dev \
       libzstd-dev libbrotli-dev \
-      python3 bash coreutils git ca-certificates curl \
+      python3 bash coreutils git ca-certificates curl procps \
       zip unzip lz4 xz-utils time openssh-client \
       redis-server postgresql \
  && rm -rf /var/lib/apt/lists/*
@@ -72,6 +72,25 @@ RUN apt-get update \
 
 COPY --from=gcc-latest /usr/local/ /usr/local/
 RUN echo /usr/local/lib64 > /etc/ld.so.conf.d/gcc-latest.conf && ldconfig && gcc --version | head -1
+
+# Homebrew on Linux (/home/linuxbrew/.linuxbrew, the default prefix so prebuilt
+# amd64/arm64 bottles pour without compiling from source) supplies the latest
+# LLVM/Clang and LLD ahead of distro clang while keeping GCC 16 in /usr/local/bin.
+# Run `su - linuxbrew -c "brew ..."` (Homebrew refuses root) to add extra packages.
+RUN useradd -m -s /bin/bash linuxbrew \
+ && mkdir -p /home/linuxbrew/.linuxbrew/Homebrew /home/linuxbrew/.linuxbrew/bin \
+ && chown -R linuxbrew:linuxbrew /home/linuxbrew \
+ && su - linuxbrew -c 'set -e; \
+      git clone --depth=1 https://github.com/Homebrew/brew /home/linuxbrew/.linuxbrew/Homebrew; \
+      ln -s ../Homebrew/bin/brew /home/linuxbrew/.linuxbrew/bin/brew; \
+      HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 /home/linuxbrew/.linuxbrew/bin/brew install llvm lld; \
+      HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 /home/linuxbrew/.linuxbrew/bin/brew cleanup --prune=all; \
+      rm -rf /home/linuxbrew/.cache'
+ENV HOMEBREW_PREFIX="/home/linuxbrew/.linuxbrew" \
+    HOMEBREW_CELLAR="/home/linuxbrew/.linuxbrew/Cellar" \
+    HOMEBREW_REPOSITORY="/home/linuxbrew/.linuxbrew/Homebrew" \
+    PATH="/home/linuxbrew/.linuxbrew/opt/llvm/bin:/home/linuxbrew/.linuxbrew/opt/lld/bin:/usr/local/sbin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
+RUN clang --version | head -1 && gcc --version | head -1 && su - linuxbrew -c '/home/linuxbrew/.linuxbrew/bin/brew --version | head -1'
 
 # The db tests need redis + postgres RUNNING, not just installed; the binaries
 # in this image are started by the test-runner invocation, not by the image:
