@@ -17,10 +17,13 @@ runs:
         set -euo pipefail
         PKGS="libzstd1 libbrotli1 liburing2 lz4 zip unzip dash gawk"
         if [ "${{ inputs.mode }}" != "runtime" ]; then
-          PKGS="$PKGS libzstd-dev libbrotli-dev liburing-dev pkg-config make perl binutils rsync file"
+          PKGS="$PKGS libzstd-dev libbrotli-dev liburing-dev pkg-config make perl binutils rsync file gdb"
         fi
         if [ "${{ inputs.mode }}" != "build" ]; then
           PKGS="$PKGS redis-server postgresql postgresql-client openssh-client python3-pip time"
+        fi
+        if [ "${{ inputs.mode }}" = "full" ]; then
+          PKGS="$PKGS netcat-openbsd iproute2"
         fi
         sudo apt-get update -qq
         # shellcheck disable=SC2086
@@ -46,7 +49,7 @@ runs:
 
     - name: Cache Linux Homebrew bottle downloads
       if: runner.os == 'Linux' && inputs.mode != 'runtime'
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.cache/Homebrew
         key: linux-brew-cache-v1-${{ hashFiles('build.sh', 'docker/Dockerfile') }}
@@ -114,7 +117,7 @@ runs:
     - name: Cache Linux static SQLite & OpenSSL
       if: runner.os == 'Linux' && inputs.mode != 'runtime'
       id: linux-deps-cache
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.local/dynajs-deps
         key: linux-static-deps-v1-${{ hashFiles('docker/build-sqlite.sh', 'install.sh', 'build.sh') }}
@@ -170,7 +173,7 @@ runs:
 
     - name: Cache macOS Homebrew bottle downloads
       if: runner.os == 'macOS'
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/Library/Caches/Homebrew
         key: macos-brew-cache-v1-${{ inputs.mode }}-${{ hashFiles('build.sh', 'install.sh') }}

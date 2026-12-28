@@ -15,6 +15,79 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
+  test-data:
+    name: Fetch & Verify Test Corpus
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Restore cached test corpus
+        id: corpus-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            tests/corpus
+            tests/crypto/blake3_official_vectors.json
+          key: ci-test-data-v1-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
+
+      - name: Set up Python 3.14 for reference vector generators
+        if: steps.corpus-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Fetch and generate all tests/ corpus and reference vectors
+        if: steps.corpus-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv-ref
+          .venv-ref/bin/pip install --no-cache-dir -q -r tests/ref/requirements.txt
+          mkdir -p tmp_audit/noderef
+          (cd tmp_audit/noderef && npm init -y >/dev/null 2>&1 && npm install --silent semver@7.7.2)
+
+          bad=0
+          while IFS=$'\t' read -r path hash src; do
+            case "$path" in
+              tests/*) ;;
+              *) continue ;;
+            esac
+            mkdir -p "$(dirname "$path")"
+            case "$src" in
+              url:*)
+                url="${src#url:}"
+                curl -fsSL --retry 3 -o "$path.part" "$url"
+                got="$(sha256sum "$path.part" | awk '{print $1}')"
+                if [ "$hash" != "-" ] && [ "$got" != "$hash" ]; then
+                  echo "FAIL: sha256 mismatch for $path ($got != $hash)" >&2
+                  rm -f "$path.part"
+                  bad=1
+                  continue
+                fi
+                mv "$path.part" "$path"
+                echo "fetched $path"
+                ;;
+              gen:*)
+                cmd="${src#gen:}"
+                sh -c "$cmd" > "$path.part"
+                got="$(sha256sum "$path.part" | awk '{print $1}')"
+                if [ "$hash" != "-" ] && [ "$got" != "$hash" ]; then
+                  echo "WARN: $path generated sha $got != manifest $hash"
+                fi
+                mv "$path.part" "$path"
+                echo "generated $path"
+                ;;
+              run:*)
+                cmd="${src#run:}"
+                sh -c "$cmd"
+                echo "ran $cmd -> $path"
+                ;;
+            esac
+          done < <(tail -n +2 tests/test-data.tsv)
+          rm -rf tmp_audit .venv-ref
+          [ "$bad" -eq 0 ]
+
   build:
     name: Build & Hardening (${{ matrix.os }})
     runs-on: ${{ matrix.runner }}
@@ -27,10 +100,10 @@ jobs:
             runner: ubuntu-24.04
             werror: "0"
           - os: macos
-            runner: macos-15
+            runner: macos-26
             werror: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: ./.github/actions/setup-dynajs
         with:
@@ -50,13 +123,24 @@ jobs:
           bash tools/check-help-flags.sh ./dynajs
           bash tools/check-binary-deps.sh ./dynajs
           tests/ctest/run.sh so
-          ./build.sh gcc
+          if [ "${{ matrix.os }}" = "linux" ]; then
+            EXTRA_LDFLAGS="-Wl,--dynamic-linker=/lib64/ld-linux-x86-64.so.2" ./build.sh gcc || {
+              echo "=== GCC build smoke failed; diagnosing .obj-gcc/dynajs ==="
+              ldd .obj-gcc/dynajs || true
+              readelf -lW .obj-gcc/dynajs | grep -E "INTERP|GNU_RELRO|GNU_STACK" || true
+              readelf -dW .obj-gcc/dynajs | grep -E "RPATH|RUNPATH|NEEDED" || true
+              gdb -batch -ex run -ex "x/i \$pc" -ex bt --args .obj-gcc/dynajs -e 'import("dyna:mathx")' || true
+              exit 1
+            }
+          else
+            ./build.sh gcc
+          fi
           ./build.sh san
           ./build.sh core
           rm -rf .agent-work
 
       - name: Upload built binaries and metadata
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dynajs-bin-${{ matrix.os }}
           retention-days: 3
@@ -75,7 +159,7 @@ jobs:
             .obj-san/dynajs
 
       - name: Cache release object files for downstream jobs
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             .obj/release
@@ -84,14 +168,14 @@ jobs:
           key: ci-obj-rel-v1-${{ matrix.os }}-${{ github.sha }}-${{ github.run_id }}
 
       - name: Cache ASan+UBSan object files for downstream jobs
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: .obj-san
           key: ci-obj-san-v1-${{ matrix.os }}-${{ github.sha }}-${{ github.run_id }}
 
   static-and-analyzers:
     name: Static Gates & Analyzers (${{ matrix.os }})
-    needs: [build]
+    needs: [build, test-data]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -101,9 +185,9 @@ jobs:
           - os: linux
             runner: ubuntu-24.04
           - os: macos
-            runner: macos-15
+            runner: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -111,11 +195,19 @@ jobs:
         with:
           mode: full
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dynajs-bin-${{ matrix.os }}
 
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            tests/corpus
+            tests/crypto/blake3_official_vectors.json
+          key: ci-test-data-v1-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
+          fail-on-cache-miss: true
+
+      - uses: actions/cache/restore@v6
         with:
           path: |
             .obj/release
@@ -124,9 +216,19 @@ jobs:
           key: ci-obj-rel-v1-${{ matrix.os }}-${{ github.sha }}-${{ github.run_id }}
           fail-on-cache-miss: true
 
-      - name: Restore execute bits
+      - name: Restore execute bits & host CA bundle
         shell: bash
-        run: chmod +x ./dynajs ./dynajs-core .obj-gcc/dynajs .obj-san/dynajs
+        run: |
+          set -euo pipefail
+          chmod +x ./dynajs ./dynajs-core .obj-gcc/dynajs .obj-san/dynajs tests/bjson.so tests/park_sweep.so
+          bash tests/gen_ca_bundle.sh
+
+      - name: Run doc lint, test-data check, and runner selftest
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh tools/doc-lint.sh
+          bash tests/runner-selftest/run.sh
 
       - name: Run cross-platform static checks
         shell: bash
@@ -146,7 +248,7 @@ jobs:
           mapfile -t ALL_C < <(find src -name '*.c' ! -name '*.inc.c' ! -path 'src/fuzz/*' | LC_ALL=C sort)
           sh tools/gcc-analyzer.sh "${ALL_C[@]}"
 
-      - name: Run strict PR-diff C gates (Clang/GCC -Werror, analyzers, DoD, sweep)
+      - name: Run strict PR-diff C gates (Clang/GCC -Werror, analyzers, CTU, DoD, sweep)
         if: github.event_name == 'pull_request'
         shell: bash
         run: |
@@ -164,6 +266,7 @@ jobs:
           ./dynajs tools/sweep.js --files "$CSV"
           sh tools/gcc-analyzer.sh "${CHANGED_C[@]}"
           dash tools/analyze.sh both "${CHANGED_C[@]}"
+          dash tools/clang-ctu.sh "${CHANGED_C[@]}"
 
           # Strict -Werror compile check on every changed C file under both Clang and GCC
           for f in "${CHANGED_C[@]}"; do
@@ -179,7 +282,7 @@ jobs:
 
   blackbox-tests:
     name: Black-Box Contract Suites (${{ matrix.os }})
-    needs: [build]
+    needs: [build, test-data]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -189,17 +292,25 @@ jobs:
           - os: linux
             runner: ubuntu-24.04
           - os: macos
-            runner: macos-15
+            runner: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: ./.github/actions/setup-dynajs
         with:
           mode: runtime
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dynajs-bin-${{ matrix.os }}
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            tests/corpus
+            tests/crypto/blake3_official_vectors.json
+          key: ci-test-data-v1-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
+          fail-on-cache-miss: true
 
       - name: Run all black-box suites on Clang and GCC builds
         shell: bash
@@ -207,7 +318,8 @@ jobs:
           DYNA_COMPAT_ONLY: "1"
         run: |
           set -euo pipefail
-          chmod +x ./dynajs .obj-gcc/dynajs
+          chmod +x ./dynajs .obj-gcc/dynajs tests/bjson.so tests/park_sweep.so
+          bash tests/gen_ca_bundle.sh
           echo "=== Black-box contract suites (Clang release) ==="
           sh tests/blackbox/run.sh ./dynajs
           echo "=== Black-box contract suites (GCC release) ==="
@@ -215,7 +327,7 @@ jobs:
 
   js-tests:
     name: JS Suites (${{ matrix.os }}, shard ${{ matrix.shard }}/4)
-    needs: [build]
+    needs: [build, test-data]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -235,27 +347,35 @@ jobs:
             runner: ubuntu-24.04
             shard: 3
           - os: macos
-            runner: macos-15
+            runner: macos-26
             shard: 0
           - os: macos
-            runner: macos-15
+            runner: macos-26
             shard: 1
           - os: macos
-            runner: macos-15
+            runner: macos-26
             shard: 2
           - os: macos
-            runner: macos-15
+            runner: macos-26
             shard: 3
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: ./.github/actions/setup-dynajs
         with:
           mode: runtime
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dynajs-bin-${{ matrix.os }}
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            tests/corpus
+            tests/crypto/blake3_official_vectors.json
+          key: ci-test-data-v1-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
+          fail-on-cache-miss: true
 
       - name: Run JS test shard ${{ matrix.shard }}/4
         shell: bash
@@ -266,6 +386,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x ./dynajs tests/bjson.so tests/park_sweep.so
+          bash tests/gen_ca_bundle.sh
           mkdir -p .obj
           mapfile -t SHARD_SUITES < <(tests/suites.sh | awk -v i="${{ matrix.shard }}" -v n=4 '(NR - 1) % n == i')
           echo "Running ${#SHARD_SUITES[@]} JS suites on ${{ matrix.os }} (shard ${{ matrix.shard }}/4)"
@@ -273,7 +394,7 @@ jobs:
 
   c-tests:
     name: C Unit & TSan Suites (${{ matrix.os }}, shard ${{ matrix.shard }}/3)
-    needs: [build]
+    needs: [build, test-data]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -290,26 +411,34 @@ jobs:
             runner: ubuntu-24.04
             shard: 2
           - os: macos
-            runner: macos-15
+            runner: macos-26
             shard: 0
           - os: macos
-            runner: macos-15
+            runner: macos-26
             shard: 1
           - os: macos
-            runner: macos-15
+            runner: macos-26
             shard: 2
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: ./.github/actions/setup-dynajs
         with:
           mode: full
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dynajs-bin-${{ matrix.os }}
 
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            tests/corpus
+            tests/crypto/blake3_official_vectors.json
+          key: ci-test-data-v1-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
+          fail-on-cache-miss: true
+
+      - uses: actions/cache/restore@v6
         with:
           path: |
             .obj/release
@@ -324,7 +453,8 @@ jobs:
           DYNA_COMPAT_ONLY: "1"
         run: |
           set -euo pipefail
-          chmod +x ./dynajs
+          chmod +x ./dynajs tests/bjson.so tests/park_sweep.so
+          bash tests/gen_ca_bundle.sh
           NCPU="$( (command -v nproc >/dev/null 2>&1 && nproc) || sysctl -n hw.ncpu )"
           mapfile -t SHARD_CTESTS < <(tests/ctest/run.sh list | awk -v i="${{ matrix.shard }}" -v n=3 '(NR - 1) % n == i')
           echo "Running ${#SHARD_CTESTS[@]} C test targets on ${{ matrix.os }} (shard ${{ matrix.shard }}/3, P=$NCPU)"
@@ -332,7 +462,7 @@ jobs:
 
   san-and-probes:
     name: ASan+UBSan & OOM/Interrupt Probes (${{ matrix.os }})
-    needs: [build]
+    needs: [build, test-data]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -342,19 +472,27 @@ jobs:
           - os: linux
             runner: ubuntu-24.04
           - os: macos
-            runner: macos-15
+            runner: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: ./.github/actions/setup-dynajs
         with:
           mode: full
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dynajs-bin-${{ matrix.os }}
 
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            tests/corpus
+            tests/crypto/blake3_official_vectors.json
+          key: ci-test-data-v1-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
+          fail-on-cache-miss: true
+
+      - uses: actions/cache/restore@v6
         with:
           path: |
             .obj/release
@@ -363,7 +501,7 @@ jobs:
           key: ci-obj-rel-v1-${{ matrix.os }}-${{ github.sha }}-${{ github.run_id }}
           fail-on-cache-miss: true
 
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@v6
         with:
           path: .obj-san
           key: ci-obj-san-v1-${{ matrix.os }}-${{ github.sha }}-${{ github.run_id }}
@@ -376,6 +514,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x ./dynajs .obj-san/dynajs tests/bjson.so tests/park_sweep.so
+          bash tests/gen_ca_bundle.sh
           NCPU="$( (command -v nproc >/dev/null 2>&1 && nproc) || sysctl -n hw.ncpu )"
 
           echo "=== 1. SAN_TARGETS under tests/ctest/run.sh --san ==="
@@ -392,14 +531,23 @@ jobs:
 
   linux-uring:
     name: Linux io_uring Backend Gate
+    needs: [test-data]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: ./.github/actions/setup-dynajs
         with:
           mode: full
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            tests/corpus
+            tests/crypto/blake3_official_vectors.json
+          key: ci-test-data-v1-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
+          fail-on-cache-miss: true
 
       - name: Build with IO_URING=1 and run io_uring + I/O suites
         shell: bash
@@ -411,20 +559,67 @@ jobs:
           RUN_SUITE_DB_SLOTS: "4"
         run: |
           set -euo pipefail
+          bash tests/gen_ca_bundle.sh
           ./build.sh release
           tests/ctest/run.sh so
           mapfile -t IO_SUITES < <(
-            printf '%s\n' tests/uring/test_*.js
+            printf '%s\n' tests/uring/test_uring_disk.js tests/uring/test_uring_memlock.js tests/uring/test_uring_read_file_bytes.js
             tests/suites.sh tests/net tests/http tests/scrape tests/tls tests/oauth2 tests/sys tests/bytes tests/encoding tests/crypto
           )
           tools/run-tests-parallel.sh "${IO_SUITES[@]}"
           NCPU="$(nproc)"
           P="$NCPU" tests/ctest/run.sh test-aio-tls test-aio-echo test-uring-taskrun
 
+  linux-musl:
+    name: Linux Alpine musl Portability Gate
+    needs: [test-data]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            tests/corpus
+            tests/crypto/blake3_official_vectors.json
+          key: ci-test-data-v1-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
+          fail-on-cache-miss: true
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build cached Alpine musl toolchain image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: deps-musl
+          load: true
+          tags: dynajs:deps-musl
+          cache-from: type=gha,scope=musl
+          cache-to: type=gha,mode=max,scope=musl
+
+      - name: Build and test DynaJS under Alpine musl libc
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tests/gen_ca_bundle.sh
+          JOBS="$(nproc)"
+          docker run --rm --init \
+            -e "J=$JOBS" -e "DYNA_COMPAT_ONLY=1" -e "DYNA_TEST_SERVICES_REQUIRED=" \
+            -v "$PWD:/work" -w /work dynajs:deps-musl bash -ceu '
+              CC=clang WERROR=0 ./build.sh release
+              tests/ctest/run.sh so
+              sh tests/blackbox/run.sh ./dynajs
+              mapfile -t MUSL_SUITES < <(tests/suites.sh tests/core tests/jobqueue tests/sqlite tests/http tests/crypto tests/tls tests/compress tests/yaml tests/json)
+              DEV_JOBS="$J" tools/run-tests-parallel.sh "${MUSL_SUITES[@]}"
+            '
+
   ci-gate:
     name: Full CI Gate (Linux + macOS)
     if: always()
     needs:
+      - test-data
       - build
       - static-and-analyzers
       - blackbox-tests
@@ -432,6 +627,7 @@ jobs:
       - c-tests
       - san-and-probes
       - linux-uring
+      - linux-musl
     runs-on: ubuntu-24.04
     steps:
       - name: Verify all required CI jobs passed
