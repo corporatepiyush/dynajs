@@ -20,23 +20,24 @@ typedef struct {
 
 typedef struct jqw {
     struct jqw* next;
-    /* NULL once the worker is done */
+    // NULL once the worker is done.
     jqm_q_t* q;
-    /* self is not counted: the timer, every pending request and every run of the worker hold the object */
+    // self is not counted: the timer, every pending request and every run of the worker hold the object.
     JSValue self;
-    /* owned and marked; queue keeps q alive, tick is the timer callback made once so re-arming needs no function */
+    // Owned and marked; queue keeps q alive, tick is the timer callback created once.
     JSValue queue, fn, on_error, stop_p, tick;
-    /* one per concurrent handler, freed by the finalizer */
+    // One slot per concurrent handler and O(1) freelist; freed by the finalizer.
     jqw_slot_t* slots;
-    uint32_t concurrency, running, acks;
+    uint32_t* free_slots;
+    uint32_t concurrency, free_top, running, acks;
     int64_t lease_ms, poll_ms, burst, tokens;
     uint32_t rate;
     uint64_t refilled, poll_at, beat_at, timer_at;
     int32_t timer;
-    uint8_t leasing, kick, stopping, pumping, repump, done, marked;
+    uint8_t leasing, kick, want_lease, stopping, pumping, repump, done, marked;
 } jqw_t;
 
-/* a lease run or an error report; held by the reaction queue or the handler promise until it has run */
+// A lease run or an error report; held by the reaction queue or the handler promise until it has run.
 typedef struct {
     JSValue worker, value;
     uint32_t slot;
@@ -84,6 +85,7 @@ static void jqw_finalizer(JSRuntime* rt, JSValue val)
     JS_FreeValueRT(rt, w->stop_p);
     JS_FreeValueRT(rt, w->tick);
     js_free_rt(rt, w->slots);
+    js_free_rt(rt, w->free_slots);
     js_free_rt(rt, w);
 }
 
@@ -121,7 +123,7 @@ static void jqw_run_mark(JSRuntime* rt, JSValueConst val, JS_MarkFunc* mark)
 static const JSClassDef jqw_class = { "JobWorker", .finalizer = jqw_finalizer, .gc_mark = jqw_mark };
 static const JSClassDef jqw_run_class = { "JobRun", .finalizer = jqw_run_finalizer, .gc_mark = jqw_run_mark };
 
-/* takes value; queues the reaction that runs the handler or onError */
+// Takes value; queues the reaction that runs the handler or onError.
 static int jqw_run_queue(JSContext* ctx, jqw_t* w, int state, JSValue value, uint32_t slot, int64_t id, int64_t token)
 {
     JSValue obj = JS_NewObjectProtoClass(ctx, JS_NULL, jqw_run_class_id);
@@ -160,7 +162,7 @@ static void jqw_report(JSContext* ctx, jqw_t* w, const char* message)
         jqw_report_value(ctx, w, JS_GetException(ctx));
 }
 
-/* takes r */
+// Takes r.
 static int jqw_submit(JSContext* ctx, jqw_t* w, jqm_req_t* r, int role)
 {
     r->ctx = ctx;
@@ -174,25 +176,60 @@ static int jqw_submit(JSContext* ctx, jqw_t* w, jqm_req_t* r, int role)
     return -1;
 }
 
-/* complete, fail or release of one lease; a submit that fails leaves the job to its lease expiry */
-static void jqw_ack(JSContext* ctx, jqw_t* w, jq_kind_t kind, int64_t id, int64_t token, const char* error, size_t len)
+static void jqw_report_pending(JSContext* ctx, jqw_t* w)
+{
+    if (JS_HasUncatchableException(ctx))
+        return;
+    jqw_report_value(ctx, w, JS_GetException(ctx));
+}
+
+// Complete, fail or release of one lease; a submit that fails leaves the job to its lease expiry.
+static int jqw_ack(JSContext* ctx, jqw_t* w, jq_kind_t kind, int64_t id, int64_t token, const char* error, size_t len)
 {
     jqm_req_t* r = jqm_req_new(ctx, kind);
     if (!r) {
         (void)jqw_swallow(ctx);
-        return;
+        return -1;
     }
     r->op.id = id;
     r->op.token = token;
     if (error && jqm_error_text(ctx, r, error, len)) {
         jqm_req_free(JS_GetRuntime(ctx), r);
         (void)jqw_swallow(ctx);
-        return;
+        return -1;
     }
     w->acks++;
     if (jqw_submit(ctx, w, r, JQW_ACK)) {
         w->acks--;
+        jqw_report_pending(ctx, w);
+        return -1;
+    }
+    return 0;
+}
+
+static void jqw_release_batch(JSContext* ctx, jqw_t* w, const jq_row_t* rows, const uint16_t* idx, size_t n)
+{
+    jqm_req_t* r = jqm_req_new(ctx, JQ_RELEASE_MANY);
+    size_t i;
+    if (!r) {
         (void)jqw_swallow(ctx);
+        return;
+    }
+    r->items = calloc(n, sizeof(*r->items));
+    if (!r->items) {
+        jqm_req_free(JS_GetRuntime(ctx), r);
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        r->items[i].id = rows[idx[i]].id;
+        r->items[i].token = rows[idx[i]].token;
+    }
+    r->op.items = r->items;
+    r->op.nitems = n;
+    w->acks++;
+    if (jqw_submit(ctx, w, r, JQW_ACK)) {
+        w->acks--;
+        jqw_report_pending(ctx, w);
     }
 }
 
@@ -270,7 +307,7 @@ static int jqw_try_lease(JSContext* ctx, jqw_t* w, uint64_t now)
     if (!r)
         return -1;
     r->op.limit = limit;
-    r->op.want_next = 1;
+    r->op.want_next = 2;
     w->leasing = 1;
     if (jqw_submit(ctx, w, r, JQW_LEASE)) {
         w->leasing = 0;
@@ -279,7 +316,7 @@ static int jqw_try_lease(JSContext* ctx, jqw_t* w, uint64_t now)
     return 0;
 }
 
-/* stopped with no handler, lease or acknowledgement left: detach, resolve stop() and let the queue go */
+// Stopped with no handler, lease or acknowledgement left: detach, resolve stop() and let the queue go.
 static void jqw_done(JSContext* ctx, jqw_t* w)
 {
     jqm_q_t* q = w->q;
@@ -295,7 +332,7 @@ static void jqw_done(JSContext* ctx, jqw_t* w)
     w->tick = JS_UNDEFINED;
     if (!JS_IsUndefined(w->stop_p) && dyn_settle(ctx, w->stop_p, JS_UNDEFINED, 0) < 0)
         (void)jqw_swallow(ctx);
-    /* last use of q: either call may destroy it */
+    // Last use of q: either call may destroy it.
     if (!q->workers && q->closers)
         jqm_flush_closers(ctx, q);
     else
@@ -336,22 +373,54 @@ static void jqw_pump(JSContext* ctx, jqw_t* w)
 
 static void jqw_beat(JSContext* ctx, jqw_t* w)
 {
-    uint32_t i;
+    uint32_t i, count = 0, first = 0, k = 0;
+    jqm_req_t* r;
     for (i = 0; i < w->concurrency; i++) {
-        jqm_req_t* r;
-        if (!w->slots[i].used || w->slots[i].lost)
-            continue;
+        if (w->slots[i].used && !w->slots[i].lost) {
+            if (!count)
+                first = i;
+            count++;
+        }
+    }
+    if (!count)
+        return;
+    if (count == 1) {
         r = jqm_req_new(ctx, JQ_EXTEND);
         if (!r) {
             (void)jqw_swallow(ctx);
             return;
         }
-        r->op.id = w->slots[i].id;
-        r->op.token = w->slots[i].token;
-        r->slot = i;
+        r->op.id = w->slots[first].id;
+        r->op.token = w->slots[first].token;
+        r->slot = first;
         if (jqw_submit(ctx, w, r, JQW_BEAT))
             (void)jqw_swallow(ctx);
+        return;
     }
+    r = jqm_req_new(ctx, JQ_EXTEND_MANY);
+    if (!r) {
+        (void)jqw_swallow(ctx);
+        return;
+    }
+    r->items = calloc(count, sizeof(*r->items));
+    r->slots = calloc(count, sizeof(*r->slots));
+    if (!r->items || !r->slots) {
+        jqm_req_free(JS_GetRuntime(ctx), r);
+        return;
+    }
+    for (i = 0; i < w->concurrency && k < count; i++) {
+        if (!w->slots[i].used || w->slots[i].lost)
+            continue;
+        r->items[k].id = w->slots[i].id;
+        r->items[k].token = w->slots[i].token;
+        r->items[k].lease_ms = w->lease_ms;
+        r->slots[k] = i;
+        k++;
+    }
+    r->op.items = r->items;
+    r->op.nitems = k;
+    if (jqw_submit(ctx, w, r, JQW_BEAT))
+        (void)jqw_swallow(ctx);
 }
 
 static JSValue jqw_tick(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv, int magic, JSValue* data)
@@ -379,18 +448,19 @@ static JSValue jqw_tick(JSContext* ctx, JSValueConst this_val, int argc, JSValue
 static void jqw_free_slot(jqw_t* w, uint32_t slot)
 {
     w->slots[slot].used = 0;
+    w->free_slots[w->free_top++] = slot;
     w->running--;
 }
 
-static void jqw_start(JSContext* ctx, jqw_t* w, const jq_row_t* row)
+// Returns 1 if started, 0 if caller should release the lease, -1 on uncatchable interrupt.
+static int jqw_start(JSContext* ctx, jqw_t* w, const jq_row_t* row)
 {
-    uint32_t i = 0;
     JSValue job;
-    while (i < w->concurrency && w->slots[i].used)
-        i++;
-    if (!w->stopping && i < w->concurrency) {
+    if (!w->stopping && w->free_top > 0) {
+        uint32_t i = w->free_slots[w->free_top - 1];
         job = jqm_job(ctx, row, 0);
         if (!JS_IsException(job)) {
+            w->free_top--;
             if (!w->running)
                 w->beat_at = dyn_timer_now_ms() + (uint64_t)(w->lease_ms / 3 + 1);
             w->slots[i].id = row->id;
@@ -399,30 +469,46 @@ static void jqw_start(JSContext* ctx, jqw_t* w, const jq_row_t* row)
             w->slots[i].lost = 0;
             w->running++;
             if (!jqw_run_queue(ctx, w, JQW_CALL, job, i, row->id, row->token))
-                return;
+                return 1;
             jqw_free_slot(w, i);
         }
         if (jqw_swallow(ctx) < 0)
-            return;
+            return -1;
     }
-    jqw_ack(ctx, w, JQ_RELEASE, row->id, row->token, NULL, 0);
+    return 0;
 }
 
 static void jqw_leased(JSContext* ctx, jqw_t* w, const jqm_req_t* r)
 {
+    uint16_t rel_idx[JQW_MAX_CONCURRENCY];
+    size_t nrel = 0, i, started = 0;
     uint64_t now = dyn_timer_now_ms();
     int64_t wait = w->poll_ms;
-    size_t i;
     if (r->status) {
         w->poll_at = now + (uint64_t)wait;
         jqw_report(ctx, w, r->op.err);
         return;
     }
-    if (w->rate)
-        w->tokens -= (int64_t)r->op.nrows * DYN_TB_SCALE;
-    for (i = 0; i < r->op.nrows && !JS_HasUncatchableException(ctx); i++)
-        jqw_start(ctx, w, &r->op.rows[i]);
-    if ((int64_t)r->op.nrows >= r->op.limit)
+    for (i = 0; i < r->op.nrows && !JS_HasUncatchableException(ctx); i++) {
+        int st = jqw_start(ctx, w, &r->op.rows[i]);
+        if (st < 0)
+            break;
+        if (st == 0) {
+            if (nrel < JQW_MAX_CONCURRENCY)
+                rel_idx[nrel++] = (uint16_t)i;
+        } else {
+            started++;
+        }
+    }
+    if (w->rate && started > 0)
+        w->tokens -= (int64_t)started * DYN_TB_SCALE;
+    if (!JS_HasUncatchableException(ctx)) {
+        if (nrel == 1)
+            (void)jqw_ack(ctx, w, JQ_RELEASE, r->op.rows[rel_idx[0]].id, r->op.rows[rel_idx[0]].token, NULL, 0);
+        else if (nrel > 1)
+            jqw_release_batch(ctx, w, r->op.rows, rel_idx, nrel);
+    }
+    if (!nrel && (int64_t)r->op.nrows >= r->op.limit)
         wait = 0;
     else if (r->op.next_in >= 0 && r->op.next_in < wait)
         wait = r->op.next_in ? r->op.next_in : 1;
@@ -448,17 +534,27 @@ void jqw_result(jqm_req_t* r)
             w->kick = 1;
         break;
     default:
-        if (r->status)
+        if (r->status) {
             jqw_report(ctx, w, r->op.err);
-        else if (!r->op.result && w->slots[r->slot].used && w->slots[r->slot].id == r->op.id
-            && w->slots[r->slot].token == r->op.token)
-            w->slots[r->slot].lost = 1;
+        } else if (r->op.kind == JQ_EXTEND) {
+            if (!r->op.result && w->slots[r->slot].used && w->slots[r->slot].id == r->op.id
+                && w->slots[r->slot].token == r->op.token)
+                w->slots[r->slot].lost = 1;
+        } else if (r->op.kind == JQ_EXTEND_MANY && r->slots && r->op.item_res) {
+            size_t i;
+            for (i = 0; i < r->op.nitems; i++) {
+                uint32_t s = r->slots[i];
+                if (!r->op.item_res[i].result && s < w->concurrency && w->slots[s].used
+                    && w->slots[s].id == r->items[i].id && w->slots[s].token == r->items[i].token)
+                    w->slots[s].lost = 1;
+            }
+        }
         break;
     }
     jqw_pump(ctx, w);
 }
 
-/* an interrupt is pending: only the counters move; unstarted leases expire in the database */
+// An interrupt is pending: only the counters move; unstarted leases expire in the database.
 void jqw_dropped(jqm_req_t* r)
 {
     jqw_t* w = JS_GetOpaque(r->worker, jqw_class_id);
@@ -483,21 +579,27 @@ static int jqw_settled(JSContext* ctx, jqw_t* w, const jqw_run_t* r, int is_reje
     }
     jqw_free_slot(w, r->slot);
     if (!w->q->dead) {
-        jqm_q_t* q = w->q;
-        int was = jqm_cork(q);
+        int failed;
         if (!is_reject)
-            jqw_ack(ctx, w, JQ_COMPLETE, r->id, r->token, NULL, 0);
+            failed = jqw_ack(ctx, w, JQ_COMPLETE, r->id, r->token, NULL, 0);
         else
-            jqw_ack(ctx, w, JQ_FAIL, r->id, r->token, text ? text : "handler failed", text ? n : 14);
-        jqw_pump(ctx, w);
-        jqm_uncork(q, was);
+            failed = jqw_ack(ctx, w, JQ_FAIL, r->id, r->token, text ? text : "handler failed", text ? n : 14);
+        if (JS_HasUncatchableException(ctx)) {
+            if (text)
+                JS_FreeCString(ctx, text);
+            return -1;
+        }
+        if (failed || w->stopping)
+            jqw_pump(ctx, w);
+        else
+            w->want_lease = 1;
     }
     if (text)
         JS_FreeCString(ctx, text);
-    return 0;
+    return JS_HasUncatchableException(ctx) ? -1 : 0;
 }
 
-/* runs the handler; its result, thenable or not, comes back to this run as a second reaction */
+// Runs the handler; its result, thenable or not, comes back to this run as a second reaction.
 static int jqw_call(JSContext* ctx, jqw_t* w, jqw_run_t* r, JSValueConst run)
 {
     JSValue p, fn, job = r->value, v, e;
@@ -516,7 +618,7 @@ static int jqw_call(JSContext* ctx, jqw_t* w, jqw_run_t* r, JSValueConst run)
             JS_FreeValue(ctx, p);
         jqw_free_slot(w, r->slot);
         if (!rc)
-            jqw_ack(ctx, w, JQ_RELEASE, r->id, r->token, NULL, 0);
+            (void)jqw_ack(ctx, w, JQ_RELEASE, r->id, r->token, NULL, 0);
         jqw_pump(ctx, w);
         return rc;
     }
@@ -572,7 +674,7 @@ static JSValue jqw_run_react(JSContext* ctx, JSValueConst run, int magic, int is
     return rc < 0 ? JS_EXCEPTION : JS_UNDEFINED;
 }
 
-/* pumps every marked worker; a pump can finish any worker, so the list is searched again each time */
+// Pumps every marked worker; a pump can finish any worker, so the list is searched again each time.
 static void jqw_pump_marked(JSContext* ctx, jqm_q_t* q)
 {
     for (;;) {
@@ -600,6 +702,26 @@ void jqw_stop_all(JSContext* ctx, jqm_q_t* q)
     for (w = q->workers; w; w = w->next)
         w->stopping = w->marked = 1;
     jqw_pump_marked(ctx, q);
+}
+
+void jqw_before_flush(JSContext* ctx, jqm_q_t* q)
+{
+    jqw_t* w;
+    if (!ctx || q->dead || JS_HasUncatchableException(ctx))
+        return;
+    for (w = q->workers; w; w = w->next) {
+        if (!w->want_lease || w->done)
+            continue;
+        w->want_lease = 0;
+        if (!w->stopping && !w->leasing && w->running < w->concurrency) {
+            uint64_t now = dyn_timer_now_ms();
+            if ((w->kick || now >= w->poll_at) && jqw_try_lease(ctx, w, now)) {
+                w->poll_at = now + (uint64_t)w->poll_ms;
+                if (jqw_swallow(ctx) < 0)
+                    break;
+            }
+        }
+    }
 }
 
 static JSValue jqw_stop(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)
@@ -666,7 +788,7 @@ static int jqw_opt_rate(JSContext* ctx, JSValueConst opts, uint32_t* rate, int64
     static const char fn[] = "JobQueue.process";
     JSValue v;
     int64_t r = 0, b = 0;
-    int rc = -1;
+    int rc = -1, is_arr;
     if (!JS_IsObject(opts))
         return 0;
     v = JS_GetPropertyStr(ctx, opts, "rate");
@@ -674,7 +796,12 @@ static int jqw_opt_rate(JSContext* ctx, JSValueConst opts, uint32_t* rate, int64
         return -1;
     if (JS_IsUndefined(v))
         return 0;
-    if (!JS_IsObject(v)) {
+    is_arr = JS_IsArray(ctx, v);
+    if (is_arr < 0) {
+        JS_FreeValue(ctx, v);
+        return -1;
+    }
+    if (!JS_IsObject(v) || JS_IsFunction(ctx, v) || is_arr) {
         JS_ThrowTypeError(ctx, "%s: rate must be an object", fn);
     } else if (!dyn_opts_strict(ctx, v, keys, countof(keys)) && !jqm_opt_int(ctx, v, "tokensPerSec", fn, 1, JQW_MAX_RATE, &r)
         && !jqm_opt_int(ctx, v, "burst", fn, 1, JQW_MAX_RATE, &b)) {
@@ -697,14 +824,14 @@ JSValue jqw_process(JSContext* ctx, JSValueConst this_val, int argc, JSValueCons
     static const char fn[] = "JobQueue.process";
     JSValueConst opts = argc > 1 ? argv[1] : JS_UNDEFINED, handler = argc > 0 ? argv[0] : JS_UNDEFINED;
     int64_t concurrency = 1, lease_ms = 0, poll_ms = 1000, burst = 0;
-    uint32_t rate = 0;
+    uint32_t rate = 0, u;
     JSValue on_error = JS_UNDEFINED, obj;
     jqm_q_t* q;
     jqw_t* w;
 
     if (!JS_IsFunction(ctx, handler))
         return JS_ThrowTypeError(ctx, "%s: handler must be a function", fn);
-    if (dyn_opts_bag(ctx, argc, argv, 1, keys, countof(keys), fn)
+    if (jqm_opts_bag(ctx, argc, argv, 1, keys, countof(keys), fn)
         || jqm_opt_int(ctx, opts, "concurrency", fn, 1, JQW_MAX_CONCURRENCY, &concurrency)
         || jqm_opt_int(ctx, opts, "leaseMs", fn, 1, JQM_MAX_LEASE, &lease_ms)
         || jqm_opt_int(ctx, opts, "pollMs", fn, 1, JQW_MAX_POLL, &poll_ms) || jqw_opt_rate(ctx, opts, &rate, &burst))
@@ -727,7 +854,10 @@ JSValue jqw_process(JSContext* ctx, JSValueConst this_val, int argc, JSValueCons
     w = js_mallocz(ctx, sizeof *w);
     if (w) {
         w->slots = js_mallocz(ctx, (size_t)concurrency * sizeof *w->slots);
-        if (!w->slots) {
+        w->free_slots = w->slots ? js_malloc(ctx, (size_t)concurrency * sizeof *w->free_slots) : NULL;
+        if (!w->slots || !w->free_slots) {
+            js_free(ctx, w->slots);
+            js_free(ctx, w->free_slots);
             js_free(ctx, w);
             w = NULL;
         }
@@ -737,6 +867,9 @@ JSValue jqw_process(JSContext* ctx, JSValueConst this_val, int argc, JSValueCons
         JS_FreeValue(ctx, obj);
         return JS_EXCEPTION;
     }
+    for (u = 0; u < (uint32_t)concurrency; u++)
+        w->free_slots[u] = (uint32_t)concurrency - 1 - u;
+    w->free_top = (uint32_t)concurrency;
     w->self = obj;
     w->queue = JS_DupValue(ctx, this_val);
     w->fn = JS_DupValue(ctx, handler);
@@ -767,6 +900,10 @@ JSValue jqw_process(JSContext* ctx, JSValueConst this_val, int argc, JSValueCons
     }
     w->pumping = 0;
     jqw_arm(ctx, w);
+    if (JS_HasUncatchableException(ctx)) {
+        JS_FreeValue(ctx, obj);
+        return JS_EXCEPTION;
+    }
     return obj;
 }
 

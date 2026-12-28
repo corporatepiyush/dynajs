@@ -719,15 +719,46 @@ static void test_plans(void)
     }
     {
         jq_op_t op = sc[2].op;
-        op.kind = JQ_DEAD;
+        op.kind = JQ_LEASE, op.limit = 1;
+        FK_CHECK(jq_run(s, &op) == 0, "lease1: %s", op.err);
+        jq_op_clear(&op);
+        op.kind = JQ_DEAD, op.limit = 10;
         FK_CHECK(jq_run(s, &op) == 0, "dead: %s", op.err);
+        jq_op_clear(&op);
+        op.kind = JQ_RETRY_DEAD, op.limit = 10, op.after = 0;
+        FK_CHECK(jq_run(s, &op) == 0, "retryDead: %s", op.err);
         jq_op_clear(&op);
         op.kind = JQ_GET, op.id = 1;
         FK_CHECK(jq_run(s, &op) == 0, "get: %s", op.err);
         jq_op_clear(&op);
+        op.kind = JQ_COUNTS, op.now = 9500;
+        FK_CHECK(jq_run(s, &op) == 0, "counts due: %s", op.err);
+        jq_op_clear(&op);
     }
     jq_free(s);
-    FK_CHECK(sqlite3_open(work, &db) == SQLITE_OK && ntraced >= 12, "traced %d statements", ntraced);
+    // Also trace strict_lease prepared statements.
+    copy_fixture();
+    s = jq_new_ex(work, "q", 100, 0, 1);
+    {
+        jq_op_t op = sc[2].op;
+        FK_CHECK(jq_run(s, &op) == 0, "strict open: %s", op.err);
+        jq_op_clear(&op);
+        sqlite3_trace_v2(jq_db(s), SQLITE_TRACE_STMT, on_trace, NULL);
+        op = sc[2].op;
+        op.now = 99500;
+        FK_CHECK(jq_run(s, &op) == 0, "strict lease: %s", op.err);
+        jq_op_clear(&op);
+        op = sc[4].op;
+        FK_CHECK(jq_run(s, &op) == 0, "strict extend: %s", op.err);
+        op = sc[5].op;
+        FK_CHECK(jq_run(s, &op) == 0, "strict fail: %s", op.err);
+        op = sc[3].op;
+        FK_CHECK(jq_run(s, &op) == 0, "strict complete: %s", op.err);
+        op = sc[10].op;
+        FK_CHECK(jq_run(s, &op) == 0, "strict release: %s", op.err);
+    }
+    jq_free(s);
+    FK_CHECK(sqlite3_open(work, &db) == SQLITE_OK && ntraced >= 16, "traced %d statements", ntraced);
     for (i = 0; i < ntraced; i++) {
         char q[480];
         sqlite3_stmt* st = NULL;
@@ -742,6 +773,278 @@ static void test_plans(void)
         sqlite3_finalize(st);
     }
     sqlite3_close(db);
+}
+
+static void test_bulk_strict_and_coherence(void)
+{
+    jq_store_t *s, *s2;
+    jq_op_t op;
+    jq_item_t items[4];
+    int64_t ids[4];
+    int at, status;
+    char *before, *after, *got;
+
+    fk_case = "bulk+strict+coherence";
+    rm_db(work);
+    s = jq_new_ex(work, "q", 100, 0, 1);
+    s2 = jq_new_ex(work, "q", 100, 0, 1);
+
+    // Warm fast-read cache on s, mutate on s2, verify instant PRAGMA data_version invalidation.
+    memset(&op, 0, sizeof op);
+    op.kind = JQ_COUNTS, op.now = 1000;
+    FK_CHECK(jq_run(s, &op) == 0 && op.counts[JQ_READY] == 0, "warm counts");
+    memset(&op, 0, sizeof op);
+    op.kind = JQ_LEASE, op.now = 1000, op.limit = 5, op.lease_ms = 500, op.want_next = 1;
+    FK_CHECK(jq_run(s, &op) == 0 && op.nrows == 0 && op.next_in == -1, "warm empty lease");
+    memset(&op, 0, sizeof op);
+    op.kind = JQ_COUNTS, op.now = 1000;
+    FK_CHECK(jq_try_fast_read(s, &op) == 1 && op.counts[JQ_READY] == 0, "fast_read counts hit");
+    memset(&op, 0, sizeof op);
+    op.kind = JQ_LEASE, op.now = 1000, op.limit = 5, op.lease_ms = 500, op.want_next = 1;
+    FK_CHECK(jq_try_fast_read(s, &op) == 1 && op.nrows == 0 && op.next_in == -1, "fast_read empty lease hit");
+
+    // Bulk add on s2 (4 items, item[2] duplicates item[0]'s key).
+    memset(items, 0, sizeof items);
+    items[0].data = "p0", items[0].data_len = 2, items[0].key = "k0", items[0].key_len = 2, items[0].max_attempts = 2;
+    items[1].data = "\x00\x01\xff", items[1].data_len = 3, items[1].binary = 1, items[1].priority = 5, items[1].max_attempts = 2;
+    items[2].data = "dup", items[2].data_len = 3, items[2].key = "k0", items[2].key_len = 2, items[2].max_attempts = 2;
+    items[3].data = "del", items[3].data_len = 3, items[3].delay_ms = 5000, items[3].max_attempts = 2;
+    memset(&op, 0, sizeof op);
+    op.kind = JQ_ADD_MANY, op.now = 1000, op.items = items, op.nitems = 4, op.max_attempts = 2;
+    FK_CHECK(jq_run(s2, &op) == 0 && op.added == 1, "addMany: %s", op.err);
+    FK_CHECK(op.item_res[0].added == 1 && op.item_res[1].added == 1 && op.item_res[2].added == 0
+            && op.item_res[2].id == op.item_res[0].id && op.item_res[3].added == 1,
+        "addMany results");
+    ids[0] = op.item_res[0].id;
+    ids[1] = op.item_res[1].id;
+    ids[2] = op.item_res[3].id;
+    ids[3] = 999999;
+    jq_op_clear(&op);
+
+    // s MUST immediately see cache miss via PRAGMA data_version!
+    memset(&op, 0, sizeof op);
+    op.kind = JQ_COUNTS, op.now = 1000;
+    FK_CHECK(jq_try_fast_read(s, &op) == 0, "fast_read invalidated after external write");
+    FK_CHECK(jq_run(s, &op) == 0 && op.counts[JQ_READY] == 2 && op.counts[JQ_DELAYED] == 1, "coherence counts");
+
+    // getMany snapshot across valid + missing IDs.
+    memset(items, 0, sizeof items);
+    items[0].id = ids[0], items[1].id = ids[1], items[2].id = ids[2], items[3].id = ids[3];
+    memset(&op, 0, sizeof op);
+    op.kind = JQ_GET_MANY, op.now = 1000, op.items = items, op.nitems = 4;
+    FK_CHECK(jq_run(s, &op) == 0 && op.nrows == 4, "getMany");
+    FK_CHECK(op.rows[0].id == ids[0] && op.rows[1].binary == 1 && op.rows[2].state == JQ_DELAYED && op.rows[3].id == 0,
+        "getMany fields");
+    jq_op_clear(&op);
+
+    // Strict lease expiry fencing at t=1500 (leased at 1000 with lease_ms=500 -> expires at 1500).
+    memset(&op, 0, sizeof op);
+    op.kind = JQ_LEASE, op.now = 1000, op.limit = 2, op.lease_ms = 500;
+    FK_CHECK(jq_run(s, &op) == 0 && op.nrows == 2, "strict lease 2");
+    {
+        int64_t jid = op.rows[0].id, jtok = op.rows[0].token;
+        int64_t jtok2 = op.rows[1].token;
+        jq_op_clear(&op);
+
+        memset(&op, 0, sizeof op);
+        op.kind = JQ_EXTEND, op.now = 1500, op.id = jid, op.token = jtok, op.lease_ms = 500;
+        FK_CHECK(jq_run(s, &op) == 0 && op.result == 0, "strict expired extend refused");
+        memset(&op, 0, sizeof op);
+        op.kind = JQ_COMPLETE, op.now = 1500, op.id = jid, op.token = jtok;
+        FK_CHECK(jq_run(s, &op) == 0 && op.result == 0, "strict expired complete refused");
+        memset(&op, 0, sizeof op);
+        op.kind = JQ_FAIL, op.now = 1500, op.id = jid, op.token = jtok;
+        FK_CHECK(jq_run(s, &op) == 0 && op.result == JQ_FAIL_STALE, "strict expired fail refused");
+        memset(&op, 0, sizeof op);
+        op.kind = JQ_RELEASE, op.now = 1500, op.id = jid, op.token = jtok;
+        FK_CHECK(jq_run(s, &op) == 0 && op.result == 0, "strict expired release refused");
+
+        // Re-lease at t=1500: both jobs rotate tokens and bump attempts to 2.
+        memset(&op, 0, sizeof op);
+        op.kind = JQ_LEASE, op.now = 1500, op.limit = 2, op.lease_ms = 1000;
+        FK_CHECK(jq_run(s, &op) == 0 && op.nrows == 2 && op.rows[0].token > jtok && op.rows[1].token > jtok2,
+            "strict re-lease rotated tokens");
+        memset(items, 0, sizeof items);
+        items[0].id = op.rows[0].id, items[0].token = op.rows[0].token, items[0].no_retry = 1;
+        items[1].id = op.rows[1].id, items[1].token = op.rows[1].token;
+        jq_op_clear(&op);
+
+        // failMany -> dead, retryDead -> waiting, completeMany, removeMany.
+        memset(&op, 0, sizeof op);
+        op.kind = JQ_FAIL_MANY, op.now = 1600, op.items = items, op.nitems = 1;
+        FK_CHECK(jq_run(s, &op) == 0 && op.item_res[0].result == JQ_FAIL_DEAD, "failMany dead");
+        jq_op_clear(&op);
+        memset(&op, 0, sizeof op);
+        op.kind = JQ_RETRY_DEAD, op.now = 1600, op.limit = 10;
+        FK_CHECK(jq_run(s, &op) == 0 && op.result == 1, "retryDead 1");
+        memset(&op, 0, sizeof op);
+        op.kind = JQ_COMPLETE_MANY, op.now = 1600, op.items = &items[1], op.nitems = 1;
+        FK_CHECK(jq_run(s, &op) == 0 && op.item_res[0].result == 1, "completeMany 1");
+        jq_op_clear(&op);
+    }
+
+    // verify + checkpoint
+    memset(&op, 0, sizeof op);
+    op.kind = JQ_VERIFY;
+    FK_CHECK(jq_run(s, &op) == 0 && op.verify_ok == 1, "verify ok: %s", op.verify_detail);
+    memset(&op, 0, sizeof op);
+    op.kind = JQ_CHECKPOINT, op.ckpt_mode = JQ_CKPT_TRUNCATE;
+    FK_CHECK(jq_run(s, &op) == 0 && op.ckpt_log >= 0, "checkpoint: %s", op.err);
+
+    // SQL schema invariants: 8 KiB page size and CHECK constraints reject corrupt inserts.
+    {
+        sqlite3_stmt* ps = NULL;
+        int pg = 0;
+        FK_CHECK(sqlite3_prepare_v2(jq_db(s), "PRAGMA page_size", -1, &ps, NULL) == SQLITE_OK
+                && sqlite3_step(ps) == SQLITE_ROW,
+            "page_size pragma");
+        pg = sqlite3_column_int(ps, 0);
+        sqlite3_finalize(ps);
+        FK_CHECK(pg == 8192, "expected 8192 page_size, got %d", pg);
+        FK_CHECK(sqlite3_exec(jq_db(s),
+                     "INSERT INTO dyn_jobs_v1(queue,state,priority,at,seq,attempts,max_attempts,payload)"
+                     " VALUES('',0,0,0,0,0,1,'x')",
+                     NULL, NULL, NULL)
+                == SQLITE_CONSTRAINT,
+            "empty queue rejected by CHECK");
+        FK_CHECK(sqlite3_exec(jq_db(s),
+                     "INSERT INTO dyn_jobs_v1(queue,state,priority,at,seq,attempts,max_attempts,payload)"
+                     " VALUES('q',0,0,0,-1,0,1,'x')",
+                     NULL, NULL, NULL)
+                == SQLITE_CONSTRAINT,
+            "negative seq rejected by CHECK");
+        FK_CHECK(sqlite3_exec(jq_db(s),
+                     "INSERT INTO dyn_jobs_v1(queue,state,priority,at,seq,attempts,max_attempts,payload)"
+                     " VALUES('q',0,0,0,0,-1,1,'x')",
+                     NULL, NULL, NULL)
+                == SQLITE_CONSTRAINT,
+            "negative attempts rejected by CHECK");
+        FK_CHECK(sqlite3_exec(jq_db(s),
+                     "INSERT INTO dyn_jobs_v1(queue,state,priority,at,seq,attempts,max_attempts,payload)"
+                     " VALUES('q',0,0,0,0,0,0,'x')",
+                     NULL, NULL, NULL)
+                == SQLITE_CONSTRAINT,
+            "zero max_attempts rejected by CHECK");
+        FK_CHECK(sqlite3_exec(jq_db(s),
+                     "INSERT INTO dyn_jobs_repeat_v1(queue,name,every,expr,tz,due,wake,priority,max_attempts,payload)"
+                     " VALUES('q','',100,'@every 100ms','UTC',0,0,0,1,'x')",
+                     NULL, NULL, NULL)
+                == SQLITE_CONSTRAINT,
+            "empty repeat name rejected by CHECK");
+    }
+
+    jq_free(s);
+    jq_free(s2);
+
+    // Legacy DB compatibility: pre-existing non-partial dyn_jobs_v1_at and 4096 page_size must open & run cleanly.
+    fk_case = "legacy schema compat";
+    rm_db(work);
+    {
+        sqlite3* ldb = NULL;
+        FK_CHECK(sqlite3_open(work, &ldb) == SQLITE_OK, "legacy open");
+        sql(ldb,
+            "PRAGMA journal_mode=WAL;"
+            "CREATE TABLE dyn_jobs_v1(id INTEGER PRIMARY KEY AUTOINCREMENT,queue TEXT NOT NULL,"
+            "state INTEGER NOT NULL CHECK(state BETWEEN 0 AND 3),priority INTEGER NOT NULL,at INTEGER NOT NULL,"
+            "seq INTEGER NOT NULL,attempts INTEGER NOT NULL,max_attempts INTEGER NOT NULL,key TEXT,payload ANY NOT NULL,"
+            "error TEXT) STRICT;"
+            "CREATE INDEX dyn_jobs_v1_ready ON dyn_jobs_v1(queue,priority DESC,id) WHERE state=0;"
+            "CREATE INDEX dyn_jobs_v1_at ON dyn_jobs_v1(queue,state,at);"
+            "CREATE INDEX dyn_jobs_v1_dead ON dyn_jobs_v1(queue,id) WHERE state=3;"
+            "CREATE UNIQUE INDEX dyn_jobs_v1_key ON dyn_jobs_v1(queue,key) WHERE key IS NOT NULL;"
+            "CREATE TABLE dyn_jobs_repeat_v1(queue TEXT NOT NULL,name TEXT NOT NULL,every INTEGER NOT NULL,"
+            "expr TEXT NOT NULL,tz TEXT NOT NULL,due INTEGER NOT NULL,wake INTEGER NOT NULL,priority INTEGER NOT NULL,"
+            "max_attempts INTEGER NOT NULL,payload ANY NOT NULL,PRIMARY KEY(queue,name)) STRICT;"
+            "CREATE INDEX dyn_jobs_repeat_v1_wake ON dyn_jobs_repeat_v1(queue,wake);"
+            "INSERT INTO dyn_jobs_v1(queue,state,priority,at,seq,attempts,max_attempts,payload)"
+            " VALUES('q',1,0,1000,0,0,3,'legacy');");
+        sqlite3_close(ldb);
+        s = jq_new(work, "q", 100, 0);
+        memset(&op, 0, sizeof op);
+        op.kind = JQ_LEASE, op.now = 2000, op.limit = 5, op.lease_ms = 500;
+        FK_CHECK(jq_run(s, &op) == 0 && op.nrows == 1 && !memcmp(op.rows[0].payload, "legacy", 6),
+            "legacy promote+lease: %s", op.err);
+        jq_op_clear(&op);
+        memset(&op, 0, sizeof op);
+        op.kind = JQ_VERIFY;
+        FK_CHECK(jq_run(s, &op) == 0 && op.verify_ok == 1, "legacy verify");
+        jq_free(s);
+    }
+
+    // SIGKILL atomicity on 4-item JQ_ADD_MANY: DB must always be 100% before or 100% after.
+    fk_case = "kill addMany";
+    copy_fixture();
+    before = dump(work);
+    memset(items, 0, sizeof items);
+    for (at = 0; at < 4; at++) {
+        items[at].data = "bulk";
+        items[at].data_len = 4;
+        items[at].max_attempts = 3;
+    }
+    s = open_work(100);
+    memset(&op, 0, sizeof op);
+    op.kind = JQ_ADD_MANY, op.now = 5000, op.items = items, op.nitems = 4, op.max_attempts = 3;
+    FK_CHECK(jq_run(s, &op) == 0, "addMany ref: %s", op.err);
+    jq_op_clear(&op);
+    jq_free(s);
+    after = dump(work);
+    FK_CHECK(strcmp(before, after) != 0, "addMany changed db");
+    for (at = 1;; at++) {
+        pid_t pid;
+        copy_fixture();
+        pid = fork();
+        if (pid == 0) {
+            jq_store_t* c = open_work(100);
+            jq_op_t cop;
+            memset(&cop, 0, sizeof cop);
+            cop.kind = JQ_ADD_MANY, cop.now = 5000, cop.items = items, cop.nitems = 4, cop.max_attempts = 3;
+            kill_at = at;
+            sqlite3_commit_hook(jq_db(c), on_commit, NULL);
+            sqlite3_update_hook(jq_db(c), on_update, NULL);
+            if (jq_run(c, &cop))
+                _exit(2);
+            _exit(0);
+        }
+        FK_CHECK(pid > 0 && waitpid(pid, &status, 0) == pid, "fork");
+        got = dump(work);
+        if (WIFEXITED(status)) {
+            FK_CHECK(WEXITSTATUS(status) == 0 && !strcmp(got, after), "addMany clean differs");
+            sqlite3_free(got);
+            break;
+        }
+        FK_CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL && !strcmp(got, before),
+            "addMany killed at %d left partial change", at);
+        sqlite3_free(got);
+    }
+    FK_CHECK(at >= 5, "addMany kill points: %d", at - 1);
+
+    // OOM sweep on JQ_ADD_MANY.
+    fk_case = "oom addMany";
+    for (long oom = 0;; oom++) {
+        jq_op_t cop, check;
+        int rc, hit;
+        copy_fixture();
+        s = open_work(100);
+        memset(&cop, 0, sizeof cop);
+        cop.kind = JQ_ADD_MANY, cop.now = 5000, cop.items = items, cop.nitems = 4, cop.max_attempts = 3;
+        oom_seen = 0;
+        oom_at = oom;
+        rc = jq_run(s, &cop);
+        hit = oom_seen > oom_at;
+        oom_at = -1;
+        got = dump(work);
+        FK_CHECK(!strcmp(got, rc ? before : after), "addMany oom %ld left partial change", oom);
+        sqlite3_free(got);
+        jq_op_clear(&cop);
+        memset(&check, 0, sizeof check);
+        check.kind = JQ_COUNTS, check.now = 0;
+        FK_CHECK(jq_run(s, &check) == 0, "store unusable after addMany oom %ld", oom);
+        jq_free(s);
+        if (!hit)
+            break;
+    }
+    sqlite3_free(before);
+    sqlite3_free(after);
 }
 
 static void test_hostile(void)
@@ -862,6 +1165,7 @@ int main(void)
     test_backoff();
     test_model();
     test_plans();
+    test_bulk_strict_and_coherence();
     test_kill();
     test_oom();
     test_full_and_busy();
