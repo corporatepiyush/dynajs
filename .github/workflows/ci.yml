@@ -29,7 +29,7 @@ jobs:
           path: |
             tests/corpus
             tests/crypto/blake3_official_vectors.json
-          key: ci-test-data-v1-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
+          key: ci-test-data-v2-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
 
       - name: Set up Python 3.14 for reference vector generators
         if: steps.corpus-cache.outputs.cache-hit != 'true'
@@ -112,7 +112,7 @@ jobs:
       - name: Check dependency pins
         run: sh tools/check-dep-pins.sh
 
-      - name: Build release (Clang), GCC, ASan+UBSan, and core tier
+      - name: Build release (Clang), ASan+UBSan, and core tier
         shell: bash
         env:
           WERROR: ${{ matrix.werror }}
@@ -123,18 +123,6 @@ jobs:
           bash tools/check-help-flags.sh ./dynajs
           bash tools/check-binary-deps.sh ./dynajs
           tests/ctest/run.sh so
-          if [ "${{ matrix.os }}" = "linux" ]; then
-            EXTRA_LDFLAGS="-Wl,--dynamic-linker=/lib64/ld-linux-x86-64.so.2" ./build.sh gcc || {
-              echo "=== GCC build smoke failed; diagnosing .obj-gcc/dynajs ==="
-              ldd .obj-gcc/dynajs || true
-              readelf -lW .obj-gcc/dynajs | grep -E "INTERP|GNU_RELRO|GNU_STACK" || true
-              readelf -dW .obj-gcc/dynajs | grep -E "RPATH|RUNPATH|NEEDED" || true
-              gdb -batch -ex run -ex "x/i \$pc" -ex bt --args .obj-gcc/dynajs -e 'import("dyna:mathx")' || true
-              exit 1
-            }
-          else
-            ./build.sh gcc
-          fi
           ./build.sh san
           ./build.sh core
           rm -rf .agent-work
@@ -155,7 +143,6 @@ jobs:
             .obj/release/rules.mk
             .obj/release/objs.list
             .obj/release/.sig
-            .obj-gcc/dynajs
             .obj-san/dynajs
 
       - name: Cache release object files for downstream jobs
@@ -172,6 +159,58 @@ jobs:
         with:
           path: .obj-san
           key: ci-obj-san-v1-${{ matrix.os }}-${{ github.sha }}-${{ github.run_id }}
+
+  gcc-build-and-test:
+    name: GCC Latest Build & Black-Box Gate (${{ matrix.os }})
+    needs: [test-data]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-24.04
+            werror: "0"
+          - os: macos
+            runner: macos-26
+            werror: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: full
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            tests/corpus
+            tests/crypto/blake3_official_vectors.json
+          key: ci-test-data-v2-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
+          fail-on-cache-miss: true
+
+      - name: Build with latest GCC and run all black-box suites
+        shell: bash
+        env:
+          WERROR: ${{ matrix.werror }}
+          DYNA_COMPAT_ONLY: "1"
+        run: |
+          set -euo pipefail
+          bash tests/gen_ca_bundle.sh
+          if [ "${{ matrix.os }}" = "linux" ]; then
+            lscpu | grep -E "Model name|Flags" || true
+            EXTRA_LDFLAGS="-Wl,--dynamic-linker=/lib64/ld-linux-x86-64.so.2" ./build.sh gcc || {
+              echo "=== GCC build smoke failed; diagnosing .obj-gcc/dynajs ==="
+              cat .obj-gcc/flags.env || true
+              ldd .obj-gcc/dynajs || true
+              gdb -batch -ex run -ex "info registers" -ex "x/i \$pc" -ex bt -ex "x/16gx \$rsp" -ex "disas dyn_http_register,+120" -ex "disas dyn_http_register_one,+70" --args .obj-gcc/dynajs -e 'import("dyna:mathx")' || true
+              exit 1
+            }
+          else
+            ./build.sh gcc
+          fi
+          sh tests/blackbox/run.sh .obj-gcc/dynajs
 
   static-and-analyzers:
     name: Static Gates & Analyzers (${{ matrix.os }})
@@ -204,7 +243,7 @@ jobs:
           path: |
             tests/corpus
             tests/crypto/blake3_official_vectors.json
-          key: ci-test-data-v1-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
+          key: ci-test-data-v2-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
           fail-on-cache-miss: true
 
       - uses: actions/cache/restore@v6
@@ -220,15 +259,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          chmod +x ./dynajs ./dynajs-core .obj-gcc/dynajs .obj-san/dynajs tests/bjson.so tests/park_sweep.so
+          chmod +x ./dynajs ./dynajs-core .obj-san/dynajs tests/bjson.so tests/park_sweep.so
           bash tests/gen_ca_bundle.sh
 
-      - name: Run doc lint, test-data check, and runner selftest
+      - name: Run doc lint, runner selftest, and black-box contract suites
         shell: bash
+        env:
+          DYNA_COMPAT_ONLY: "1"
         run: |
           set -euo pipefail
           sh tools/doc-lint.sh
           bash tests/runner-selftest/run.sh
+          sh tests/blackbox/run.sh ./dynajs
 
       - name: Run cross-platform static checks
         shell: bash
@@ -280,56 +322,11 @@ jobs:
             done
           done
 
-  blackbox-tests:
-    name: Black-Box Contract Suites (${{ matrix.os }})
-    needs: [build, test-data]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: linux
-            runner: ubuntu-24.04
-          - os: macos
-            runner: macos-26
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: ./.github/actions/setup-dynajs
-        with:
-          mode: runtime
-
-      - uses: actions/download-artifact@v8
-        with:
-          name: dynajs-bin-${{ matrix.os }}
-
-      - uses: actions/cache/restore@v6
-        with:
-          path: |
-            tests/corpus
-            tests/crypto/blake3_official_vectors.json
-          key: ci-test-data-v1-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
-          fail-on-cache-miss: true
-
-      - name: Run all black-box suites on Clang and GCC builds
-        shell: bash
-        env:
-          DYNA_COMPAT_ONLY: "1"
-        run: |
-          set -euo pipefail
-          chmod +x ./dynajs .obj-gcc/dynajs tests/bjson.so tests/park_sweep.so
-          bash tests/gen_ca_bundle.sh
-          echo "=== Black-box contract suites (Clang release) ==="
-          sh tests/blackbox/run.sh ./dynajs
-          echo "=== Black-box contract suites (GCC release) ==="
-          sh tests/blackbox/run.sh .obj-gcc/dynajs
-
   js-tests:
-    name: JS Suites (${{ matrix.os }}, shard ${{ matrix.shard }}/4)
+    name: JS Suites (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
     needs: [build, test-data]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -337,27 +334,27 @@ jobs:
           - os: linux
             runner: ubuntu-24.04
             shard: 0
+            shards: 4
           - os: linux
             runner: ubuntu-24.04
             shard: 1
+            shards: 4
           - os: linux
             runner: ubuntu-24.04
             shard: 2
+            shards: 4
           - os: linux
             runner: ubuntu-24.04
             shard: 3
+            shards: 4
           - os: macos
             runner: macos-26
             shard: 0
+            shards: 2
           - os: macos
             runner: macos-26
             shard: 1
-          - os: macos
-            runner: macos-26
-            shard: 2
-          - os: macos
-            runner: macos-26
-            shard: 3
+            shards: 2
     steps:
       - uses: actions/checkout@v7
 
@@ -374,10 +371,10 @@ jobs:
           path: |
             tests/corpus
             tests/crypto/blake3_official_vectors.json
-          key: ci-test-data-v1-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
+          key: ci-test-data-v2-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
           fail-on-cache-miss: true
 
-      - name: Run JS test shard ${{ matrix.shard }}/4
+      - name: Run JS test shard ${{ matrix.shard }}/${{ matrix.shards }}
         shell: bash
         env:
           DYNA_COMPAT_ONLY: "1"
@@ -388,15 +385,15 @@ jobs:
           chmod +x ./dynajs tests/bjson.so tests/park_sweep.so
           bash tests/gen_ca_bundle.sh
           mkdir -p .obj
-          mapfile -t SHARD_SUITES < <(tests/suites.sh | awk -v i="${{ matrix.shard }}" -v n=4 '(NR - 1) % n == i')
-          echo "Running ${#SHARD_SUITES[@]} JS suites on ${{ matrix.os }} (shard ${{ matrix.shard }}/4)"
+          mapfile -t SHARD_SUITES < <(tests/suites.sh | awk -v i="${{ matrix.shard }}" -v n="${{ matrix.shards }}" '(NR - 1) % n == i')
+          echo "Running ${#SHARD_SUITES[@]} JS suites on ${{ matrix.os }} (shard ${{ matrix.shard }}/${{ matrix.shards }})"
           tools/run-tests-parallel.sh "${SHARD_SUITES[@]}"
 
   c-tests:
-    name: C Unit & TSan Suites (${{ matrix.os }}, shard ${{ matrix.shard }}/3)
+    name: C Unit & TSan Suites (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
     needs: [build, test-data]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -404,21 +401,19 @@ jobs:
           - os: linux
             runner: ubuntu-24.04
             shard: 0
+            shards: 3
           - os: linux
             runner: ubuntu-24.04
             shard: 1
+            shards: 3
           - os: linux
             runner: ubuntu-24.04
             shard: 2
+            shards: 3
           - os: macos
             runner: macos-26
             shard: 0
-          - os: macos
-            runner: macos-26
-            shard: 1
-          - os: macos
-            runner: macos-26
-            shard: 2
+            shards: 1
     steps:
       - uses: actions/checkout@v7
 
@@ -435,7 +430,7 @@ jobs:
           path: |
             tests/corpus
             tests/crypto/blake3_official_vectors.json
-          key: ci-test-data-v1-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
+          key: ci-test-data-v2-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
           fail-on-cache-miss: true
 
       - uses: actions/cache/restore@v6
@@ -447,7 +442,7 @@ jobs:
           key: ci-obj-rel-v1-${{ matrix.os }}-${{ github.sha }}-${{ github.run_id }}
           fail-on-cache-miss: true
 
-      - name: Run C test shard ${{ matrix.shard }}/3
+      - name: Run C test shard ${{ matrix.shard }}/${{ matrix.shards }}
         shell: bash
         env:
           DYNA_COMPAT_ONLY: "1"
@@ -456,8 +451,8 @@ jobs:
           chmod +x ./dynajs tests/bjson.so tests/park_sweep.so
           bash tests/gen_ca_bundle.sh
           NCPU="$( (command -v nproc >/dev/null 2>&1 && nproc) || sysctl -n hw.ncpu )"
-          mapfile -t SHARD_CTESTS < <(tests/ctest/run.sh list | awk -v i="${{ matrix.shard }}" -v n=3 '(NR - 1) % n == i')
-          echo "Running ${#SHARD_CTESTS[@]} C test targets on ${{ matrix.os }} (shard ${{ matrix.shard }}/3, P=$NCPU)"
+          mapfile -t SHARD_CTESTS < <(tests/ctest/run.sh list | awk -v i="${{ matrix.shard }}" -v n="${{ matrix.shards }}" '(NR - 1) % n == i')
+          echo "Running ${#SHARD_CTESTS[@]} C test targets on ${{ matrix.os }} (shard ${{ matrix.shard }}/${{ matrix.shards }}, P=$NCPU)"
           P="$NCPU" tests/ctest/run.sh "${SHARD_CTESTS[@]}"
 
   san-and-probes:
@@ -489,7 +484,7 @@ jobs:
           path: |
             tests/corpus
             tests/crypto/blake3_official_vectors.json
-          key: ci-test-data-v1-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
+          key: ci-test-data-v2-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
           fail-on-cache-miss: true
 
       - uses: actions/cache/restore@v6
@@ -546,7 +541,7 @@ jobs:
           path: |
             tests/corpus
             tests/crypto/blake3_official_vectors.json
-          key: ci-test-data-v1-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
+          key: ci-test-data-v2-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
           fail-on-cache-miss: true
 
       - name: Build with IO_URING=1 and run io_uring + I/O suites
@@ -583,7 +578,7 @@ jobs:
           path: |
             tests/corpus
             tests/crypto/blake3_official_vectors.json
-          key: ci-test-data-v1-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
+          key: ci-test-data-v2-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt') }}
           fail-on-cache-miss: true
 
       - uses: docker/setup-buildx-action@v4
@@ -621,8 +616,8 @@ jobs:
     needs:
       - test-data
       - build
+      - gcc-build-and-test
       - static-and-analyzers
-      - blackbox-tests
       - js-tests
       - c-tests
       - san-and-probes
