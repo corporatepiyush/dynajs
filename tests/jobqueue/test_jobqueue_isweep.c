@@ -55,6 +55,19 @@ static const char* const cases[][2] = {
         "const q = new M.JobQueue('.obj/no-such-dir/q.db');\n"
         "await q.add('x').then(leak, (e) => { if (e.name === 'InternalError' && (!e.message || e.message.includes('open'))) ok(); else leak(e); });\n"
         "const m = new M.JobQueue(':memory:'); await m.add('x'); if ((await m.lease())[0].payload === 'x') ok();\n" },
+    { "bulk ops, strictLease, listRepeats, verify, checkpoint", JQ
+        "const q = new M.JobQueue(':memory:', { strictLease: true, maxAttempts: 2, backoffMs: 0, jitter: 0 });\n"
+        "const a = await q.addMany(['a', { payload: new Uint8Array([3, 4]), key: 'k1', priority: 2 }, { payload: 'dup', key: 'k1' }]);\n"
+        "if (a.length === 3 && a[1].added && !a[2].added) ok();\n"
+        "const g = await q.getMany([a[0].id, a[1].id, 999]); if (g[0] && g[2] === null) ok();\n"
+        "const l = await q.lease({ max: 5, leaseMs: 10000 }); if (l.length === 2) ok();\n"
+        "if ((await q.extendMany([{ id: l[0].id, token: l[0].token, leaseMs: 15000 }]))[0]) ok();\n"
+        "if ((await q.failMany([{ id: l[0].id, token: l[0].token, error: 'e', retry: false }]))[0] === 'dead') ok();\n"
+        "if ((await q.retryDead({ limit: 5 })) === 1) ok();\n"
+        "if ((await q.completeMany([{ id: l[1].id, token: l[1].token }]))[0]) ok();\n"
+        "if ((await q.removeMany([l[0].id]))[0]) ok();\n"
+        "await q.repeat('r1', '@every 1s', 'p'); if ((await q.listRepeats()).length === 1) ok();\n"
+        "if ((await q.verify()).ok && !(await q.checkpoint('passive')).busy) ok(); await q.close(); ok();\n" },
 };
 
 static int oom_fails, oom_runs;

@@ -168,9 +168,15 @@ Never run a multi-minute task in the foreground of the main thread.
 - Every change gets an adversarial review: a dedicated fresh-context agent
   with an explicit attack surface, or the orchestrator's probe pass when
   agents are unavailable.
+- **Harsh black-box reviews MUST explicitly forbid reading implementation
+  source code**: instruct the reviewer NOT to read `src/` files, internal
+  headers, or source diffs — only public API contracts/docs (`dynajs.d.ts` /
+  `*.d.ts`, README/spec) and black-box behavioral probes/tests. Keep any
+  white-box code audit in a strictly separate reviewer/pass; never combine
+  black-box and white-box in the same agent.
 - Reviewers verify behavior, not intent: reference-engine batteries,
   pristine-control causality tests, boundary/adversarial probes, and
-  code-traces of every ownership and failure path.
+  (in a separate white-box pass) code-traces of every ownership and failure path.
 - Findings are classified: regression (fix now), pre-existing (ticket with
   repro), impl-defined (document with the spec clause).
 - Test suites the agents write are FIRST-CLASS DELIVERABLES: probes as

@@ -14,7 +14,7 @@
 #define countof(x) (sizeof(x) / sizeof((x)[0]))
 #endif
 
-#define JQM_BATCH 256
+#define JQM_BATCH 4096
 #define JQM_MAX_PAYLOAD (1u << 20)
 #define JQM_MAX_ERROR 4096u
 #define JQM_MAX_DELAY 315360000000LL
@@ -24,18 +24,24 @@ enum { JQW_NONE, JQW_LEASE, JQW_ACK, JQW_BEAT };
 
 struct jqw;
 
-/* owns the strings, the promise functions and the worker ref; freed by jqm_req_free after it is handled or dropped */
+/* owns the strings, item buffers, promise functions and worker ref; freed by jqm_req_free after handled or dropped */
 typedef struct jqm_req {
     struct jqm_req* next;
     JSContext* ctx;
     JSValue resolve, reject, worker;
     char *data, *key, *name, *expr, *tz;
+    jq_item_t* items;
+    uint32_t* slots;
+    char* in_arena;
+    size_t in_arena_len, in_arena_cap;
     int close, status, role;
     uint32_t slot;
+    uint8_t inline_used, own_data, own_key;
     jq_op_t op;
+    char inline_buf[128];
 } jqm_req_t;
 
-/* freed by jqm_destroy once disposed (orphan) with no worker attached and no request queued or at the pool */
+/* freed by jqm_destroy once disposed (orphan) with no worker attached and no request or flush queued or at the pool */
 typedef struct jqm_q {
     struct jqm_q *prev, *next;
     JSRuntime* rt;
@@ -47,7 +53,7 @@ typedef struct jqm_q {
     dyn_aio_t* aio;
     int64_t max_attempts, backoff_ms, backoff_max_ms, lease_ms;
     double jitter;
-    int held, pumping, closing, orphan, dead;
+    int held, pumping, closing, orphan, dead, is_memory, flush_pending;
 } jqm_q_t;
 
 jqm_req_t* jqm_req_new(JSContext* ctx, jq_kind_t kind);
@@ -55,9 +61,7 @@ void jqm_req_free(JSRuntime* rt, jqm_req_t* r);
 /* takes r; on -1 an exception is pending and r is still the caller's */
 int jqm_enqueue(JSContext* ctx, jqm_q_t* q, jqm_req_t* r);
 void jqm_idle_destroy(jqm_q_t* q);
-/* holds back the pool submit so that requests queued in between travel as one batch; uncork may destroy q */
-int jqm_cork(jqm_q_t* q);
-void jqm_uncork(jqm_q_t* q, int was);
+int jqm_opts_bag(JSContext* ctx, int argc, JSValueConst* argv, int idx, const char* const* keys, int nkeys, const char* fn);
 void jqm_flush_closers(JSContext* ctx, jqm_q_t* q);
 jqm_q_t* jqm_open_queue(JSContext* ctx, JSValueConst this_val);
 JSValue jqm_job(JSContext* ctx, const jq_row_t* row, int dead);
@@ -72,5 +76,6 @@ void jqw_result(jqm_req_t* r);
 void jqw_dropped(jqm_req_t* r);
 void jqw_kick(JSContext* ctx, jqm_q_t* q);
 void jqw_stop_all(JSContext* ctx, jqm_q_t* q);
+void jqw_before_flush(JSContext* ctx, jqm_q_t* q);
 
 #endif
