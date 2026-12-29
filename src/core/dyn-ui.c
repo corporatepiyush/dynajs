@@ -283,6 +283,7 @@ struct dyn_ui {
     uint64_t reused;
     uint64_t cmds_gen;
     uint64_t tess_gen;
+    uint64_t tess_serial;
     double last_click_time;
     double now, wake;
     double press_time;
@@ -5871,6 +5872,7 @@ int dyn_ui_tessellate(dyn_ui_t* ui, const dyn_ui_gvertex** vo, size_t* nv, const
         ui->tbatch.n--;
     ui->tess_valid = 1;
     ui->tess_gen = ui->cmds_gen;
+    ui->tess_serial++;
     ui->tess_atlas_h = ui->atlas_h;
     ui->tess_w = ui->width;
     ui->tess_h = ui->height;
@@ -5881,6 +5883,11 @@ int dyn_ui_tessellate(dyn_ui_t* ui, const dyn_ui_gvertex** vo, size_t* nv, const
     *bo = ui->tbatch.p;
     *nb = ui->tbatch.n;
     return DYN_UI_OK;
+}
+
+uint64_t dyn_ui_tess_serial(const dyn_ui_t* ui)
+{
+    return ui && ui->tess_valid ? ui->tess_serial : 0;
 }
 
 void dyn_ui_stats(const dyn_ui_t* ui, dyn_ui_stats_t* s)

@@ -367,6 +367,7 @@ const dyn_ui_theme* dyn_ui_resolved(const dyn_ui_t* ui);
 void dyn_ui_input_composition(dyn_ui_t* ui, const char* utf8, size_t n, int cursor);
 int dyn_ui_text_input(const dyn_ui_t* ui, dyn_ui_rect* caret);
 int dyn_ui_tessellate(dyn_ui_t* ui, const dyn_ui_gvertex** v, size_t* nv, const uint32_t** idx, size_t* ni, const dyn_ui_batch** b, size_t* nb);
+uint64_t dyn_ui_tess_serial(const dyn_ui_t* ui);
 
 void dyn_ui_w_app_bar_begin(dyn_ui_t* ui, const char* s, size_t n);
 void dyn_ui_w_avatar(dyn_ui_t* ui, const char* s, size_t n, uint32_t image, float size);

@@ -1198,8 +1198,9 @@ static int dyn_close_by_getdents(int low)
                 long fd = 0;
                 memcpy(&reclen, rec + 16, sizeof reclen);
                 if (*name >= '0' && *name <= '9') {
-                    while (*name >= '0' && *name <= '9')
+                    do {
                         fd = fd * 10 + (*name++ - '0');
+                    } while (*name >= '0' && *name <= '9');
                     if (fd >= low && fd != dfd && fd <= INT_MAX) {
                         close((int)fd);
                         closed++;
