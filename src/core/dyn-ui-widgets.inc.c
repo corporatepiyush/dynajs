@@ -1398,78 +1398,82 @@ static const char* uw_edit(dyn_ui_t* ui, const char* s, size_t n, const char* te
     }
     w->single = !multi;
     have_box = dyn_ui_box(ui, id, &box);
-    if (focused && have_box) {
-        float lx = ui->ptr.x - box.x - t->pad_x + sc[0], ly = ui->ptr.y - box.y - t->pad_y + sc[1];
-        if (bits & DYN_UI_PRESSED) {
-            stb_textedit_click(&w->buf, &w->st, lx, ly);
-            if (bits & DYN_UI_DOUBLE) {
-                w->st.select_start = 0;
-                w->st.select_end = w->st.cursor = w->buf.n;
-            }
-        } else if (bits & DYN_UI_ACTIVE)
-            stb_textedit_drag(&w->buf, &w->st, lx, ly);
-    }
-    if (focused) {
-        uw_edit_input(ui, w, flags, events);
-        if (uw_out(w, &w->buf)) {
-            ui_fail(ui, DYN_UI_ERR_NOMEM, "out of memory for the text being edited");
-            return text;
+    {
+        float eff_h = have_box && box.h > 0 ? box.h : fh;
+        float pad_top = (!multi && eff_h > lh + 2 * t->pad_y) ? floorf((eff_h - lh) * 0.5f) : t->pad_y;
+        if (focused && have_box) {
+            float lx = ui->ptr.x - box.x - t->pad_x + sc[0], ly = ui->ptr.y - box.y - pad_top + sc[1];
+            if (bits & DYN_UI_PRESSED) {
+                stb_textedit_click(&w->buf, &w->st, lx, ly);
+                if (bits & DYN_UI_DOUBLE) {
+                    w->st.select_start = 0;
+                    w->st.select_end = w->st.cursor = w->buf.n;
+                }
+            } else if (bits & DYN_UI_ACTIVE)
+                stb_textedit_drag(&w->buf, &w->st, lx, ly);
         }
-        if (w->out_n != tn || (tn && memcmp(w->out, text, tn)))
-            *events |= DYN_UI_EDIT_CHANGED;
-        if (uw_remember(w, w->out, w->out_n))
-            return text;
-        *events |= ui->focus == id ? DYN_UI_EDIT_FOCUSED : 0;
-        *out_n = w->out_n;
-        shown = w->out;
-        shown_n = w->out_n;
+        if (focused) {
+            uw_edit_input(ui, w, flags, events);
+            if (uw_out(w, &w->buf)) {
+                ui_fail(ui, DYN_UI_ERR_NOMEM, "out of memory for the text being edited");
+                return text;
+            }
+            if (w->out_n != tn || (tn && memcmp(w->out, text, tn)))
+                *events |= DYN_UI_EDIT_CHANGED;
+            if (uw_remember(w, w->out, w->out_n))
+                return text;
+            *events |= ui->focus == id ? DYN_UI_EDIT_FOCUSED : 0;
+            *out_n = w->out_n;
+            shown = w->out;
+            shown_n = w->out_n;
+        }
+        fs = uw_s(focused ? t->frame_active : uw_fill(bits, t->frame, t->frame_hot, t->frame_active), w->field_error ? t->error : focused ? t->accent
+                                                                                                                                          : t->border,
+            t->border_w, t->radius);
+        fl.clip_x = fl.clip_y = 1;
+        fl.interactive = 1;
+        if (!(width > 0))
+            fl.w.min = roundf(10 * lh);
+        labelled = labelled && uw_shown(s, n) > 0;
+        if (labelled) {
+            dyn_ui_layout row = uw_l(width > 0 ? UW_FIT : UW_GROW(1), UW_FIT);
+            row.dir = DYN_UI_ROW;
+            row.gap = t->pad_x;
+            row.align_y = multi ? DYN_UI_START : DYN_UI_CENTER;
+            dyn_ui_open(ui, 0, &row, NULL);
+        }
+        dyn_ui_open(ui, id, &fl, &fs);
+        if (focused && have_box) {
+            int start, row;
+            float cx, cy, vw = box.w - 2 * t->pad_x, vh = box.h - 2 * pad_top;
+            uw_line_of(&w->buf, w->st.cursor, &start, &row);
+            cx = uw_prefix_w(ui, &w->buf, start, w->st.cursor, pw);
+            cy = (float)row * lh;
+            if (cx - sc[0] > vw - 1)
+                sc[0] = cx - vw + 1;
+            if (cx < sc[0])
+                sc[0] = cx;
+            if (cy + lh - sc[1] > vh)
+                sc[1] = cy + lh - vh;
+            if (cy < sc[1])
+                sc[1] = cy;
+            if (sc[0] < 0)
+                sc[0] = 0;
+            if (sc[1] < 0)
+                sc[1] = 0;
+            ui->edit_rect.x = box.x + t->pad_x - sc[0] + cx;
+            ui->edit_rect.y = box.y + pad_top - sc[1] + cy;
+            ui->edit_rect.w = uw_hair(ui);
+            ui->edit_rect.h = lh;
+        } else if (!focused) {
+            sc[0] = sc[1] = 0;
+        }
+        tl.floating = DYN_UI_FLOAT_PARENT;
+        tl.float_x = t->pad_x - sc[0];
+        tl.float_y = pad_top - sc[1];
+        tl.dir = DYN_UI_COLUMN;
+        dyn_ui_open(ui, 0, &tl, NULL);
     }
-    fs = uw_s(focused ? t->frame_active : uw_fill(bits, t->frame, t->frame_hot, t->frame_active), w->field_error ? t->error : focused ? t->accent
-                                                                                                                                      : t->border,
-        t->border_w, t->radius);
-    fl.clip_x = fl.clip_y = 1;
-    fl.interactive = 1;
-    if (!(width > 0))
-        fl.w.min = roundf(10 * lh);
-    labelled = labelled && uw_shown(s, n) > 0;
-    if (labelled) {
-        dyn_ui_layout row = uw_l(width > 0 ? UW_FIT : UW_GROW(1), UW_FIT);
-        row.dir = DYN_UI_ROW;
-        row.gap = t->pad_x;
-        row.align_y = multi ? DYN_UI_START : DYN_UI_CENTER;
-        dyn_ui_open(ui, 0, &row, NULL);
-    }
-    dyn_ui_open(ui, id, &fl, &fs);
-    if (focused && have_box) {
-        int start, row;
-        float cx, cy, vw = box.w - 2 * t->pad_x, vh = box.h - 2 * t->pad_y;
-        uw_line_of(&w->buf, w->st.cursor, &start, &row);
-        cx = uw_prefix_w(ui, &w->buf, start, w->st.cursor, pw);
-        cy = (float)row * lh;
-        if (cx - sc[0] > vw - 1)
-            sc[0] = cx - vw + 1;
-        if (cx < sc[0])
-            sc[0] = cx;
-        if (cy + lh - sc[1] > vh)
-            sc[1] = cy + lh - vh;
-        if (cy < sc[1])
-            sc[1] = cy;
-        if (sc[0] < 0)
-            sc[0] = 0;
-        if (sc[1] < 0)
-            sc[1] = 0;
-        ui->edit_rect.x = box.x + t->pad_x - sc[0] + cx;
-        ui->edit_rect.y = box.y + t->pad_y - sc[1] + cy;
-        ui->edit_rect.w = uw_hair(ui);
-        ui->edit_rect.h = lh;
-    } else if (!focused) {
-        sc[0] = sc[1] = 0;
-    }
-    tl.floating = DYN_UI_FLOAT_PARENT;
-    tl.float_x = t->pad_x - sc[0];
-    tl.float_y = t->pad_y - sc[1];
-    tl.dir = DYN_UI_COLUMN;
-    dyn_ui_open(ui, 0, &tl, NULL);
     if (focused && w->st.select_start != w->st.select_end) {
         int a = w->st.select_start < w->st.select_end ? w->st.select_start : w->st.select_end;
         int z = w->st.select_start < w->st.select_end ? w->st.select_end : w->st.select_start, i = a;
@@ -2978,7 +2982,8 @@ float dyn_ui_w_split_begin(dyn_ui_t* ui, const char* s, size_t n, float ratio, i
     dyn_ui_open(ui, id, &l, NULL);
     a = vertical ? uw_l(UW_GROW(1), UW_PCT(ratio)) : uw_l(UW_PCT(ratio), UW_GROW(1));
     a.dir = DYN_UI_COLUMN;
-    a.clip_x = a.clip_y = 1;
+    a.clip_x = DYN_UI_CLIP_ONLY;
+    a.clip_y = DYN_UI_CLIP_SCROLL;
     a.gap = t->spacing;
     dyn_ui_open(ui, uw_sub(id, 19), &a, NULL);
     uw_block_push(ui, id);
@@ -2998,7 +3003,8 @@ void dyn_ui_w_split_next(dyn_ui_t* ui, const dyn_ui_split_frame* fr)
     dyn_ui_open(ui, hid, &h, &hs);
     dyn_ui_close(ui);
     b.dir = DYN_UI_COLUMN;
-    b.clip_x = b.clip_y = 1;
+    b.clip_x = DYN_UI_CLIP_ONLY;
+    b.clip_y = DYN_UI_CLIP_SCROLL;
     b.gap = t->spacing;
     dyn_ui_open(ui, uw_sub(fr->id, 20), &b, NULL);
 }
@@ -3275,8 +3281,17 @@ int dyn_ui_w_nav_ex(dyn_ui_t* ui, const char* s, size_t n, const char* const* it
     g.dir = rail ? DYN_UI_COLUMN : DYN_UI_ROW;
     g.gap = rail ? t->spacing : 0;
     if (rail) {
-        if (!extended)
-            g.w.min = roundf(72 * ui->scale);
+        if (!extended) {
+            float mw = roundf(76 * ui->scale), cap = roundf(116 * ui->scale);
+            for (k = 0; k < count; k++) {
+                float tw = dyn_ui_text_width(ui, t->font, t->font_px, items[k], lens[k]) + 2 * t->pad_x + 2 * t->pad_y + 2 * t->border_w;
+                if (tw > mw)
+                    mw = tw;
+            }
+            if (mw > cap)
+                mw = cap;
+            g.w.min = ceilf(mw);
+        }
         uw_pad(&g, extended ? t->window_pad : t->pad_y, t->window_pad);
     }
     dyn_ui_open(ui, gid, &g, &gs);

@@ -2622,32 +2622,45 @@ const char* dyn_ui_w_pin_input(dyn_ui_t* ui, const char* s, size_t n, const char
             }
         }
     }
-    row.dir = DYN_UI_ROW;
-    row.gap = uw_px(ui, 6);
-    row.align_y = DYN_UI_CENTER;
-    row.interactive = 1;
-    dyn_ui_open(ui, id, &row, NULL);
-    for (k = 0; k < len; k++) {
-        int active_cell = focused && (k == cur_n || (cur_n == len && k == len - 1));
-        uint32_t bd = active_cell ? t->accent : (ui->w && ui->w->field_error) ? t->error
-                                                                             : t->border;
-        dyn_ui_layout cl = uw_l(UW_FIXED(cell), UW_FIXED(cell));
-        dyn_ui_style cs = uw_s(active_cell ? t->frame_hot : t->frame, bd, active_cell ? fmaxf(t->border_w, uw_px(ui, 2)) : t->border_w, t->radius);
-        cl.align_x = cl.align_y = DYN_UI_CENTER;
-        dyn_ui_open(ui, 0, &cl, &cs);
-        if (k < cur_n) {
-            if (mask) {
-                uw_draw_circle_tris(ui, cell * 0.5f, cell * 0.5f, uw_px(ui, 4), 12, t->text);
-            } else {
-                float fpx = ui_finite(uw_px(ui, roundf(t->font_px / ui->scale * 1.25f)), 1.0f, 512.0f);
-                dyn_ui_text(ui, 0, &buf[k], 1, uw_font(ui, fpx), fpx, t->text, 0, DYN_UI_CENTER);
+    {
+        size_t shown_n = uw_shown(s, n);
+        if (shown_n) {
+            dyn_ui_layout col = uw_l(UW_FIT, UW_FIT);
+            col.dir = DYN_UI_COLUMN;
+            col.gap = uw_px(ui, 4);
+            dyn_ui_open(ui, 0, &col, NULL);
+            uw_text(ui, s, shown_n, t->text_dim);
+        }
+        row.dir = DYN_UI_ROW;
+        row.gap = uw_px(ui, 6);
+        row.align_y = DYN_UI_CENTER;
+        row.interactive = 1;
+        dyn_ui_open(ui, id, &row, NULL);
+        for (k = 0; k < len; k++) {
+            int active_cell = focused && (k == cur_n || (cur_n == len && k == len - 1));
+            uint32_t bd = active_cell ? t->accent : (ui->w && ui->w->field_error) ? t->error
+                                                                                 : t->border;
+            dyn_ui_layout cl = uw_l(UW_FIXED(cell), UW_FIXED(cell));
+            dyn_ui_style cs = uw_s(active_cell ? t->frame_hot : t->frame, bd, active_cell ? fmaxf(t->border_w, uw_px(ui, 2)) : t->border_w, t->radius);
+            cl.align_x = cl.align_y = DYN_UI_CENTER;
+            dyn_ui_open(ui, 0, &cl, &cs);
+            if (k < cur_n) {
+                if (mask) {
+                    uw_draw_circle_tris(ui, cell * 0.5f, cell * 0.5f, uw_px(ui, 4), 12, t->text);
+                } else {
+                    float fpx = ui_finite(uw_px(ui, roundf(t->font_px / ui->scale * 1.25f)), 1.0f, 512.0f);
+                    dyn_ui_text(ui, 0, &buf[k], 1, uw_font(ui, fpx), fpx, t->text, 0, DYN_UI_CENTER);
+                }
+            } else if (active_cell) {
+                uw_rect(ui, uw_l(UW_FIXED(uw_hair(ui) * 2), UW_FIXED(uw_lh(ui))), t->accent);
             }
-        } else if (active_cell) {
-            uw_rect(ui, uw_l(UW_FIXED(uw_hair(ui) * 2), UW_FIXED(uw_lh(ui))), t->accent);
+            dyn_ui_close(ui);
         }
         dyn_ui_close(ui);
+        if (shown_n)
+            dyn_ui_close(ui);
+        ui->last_id = id;
     }
-    dyn_ui_close(ui);
     if (*changed && w) {
         memcpy(w->scratch, buf, (size_t)cur_n);
         w->scratch[cur_n] = 0;
@@ -2679,18 +2692,28 @@ void dyn_ui_w_segmented_bar(dyn_ui_t* ui, const char* s, size_t n, const dyn_ui_
     if (uw_shown(s, n))
         uw_text(ui, s, uw_shown(s, n), t->text_dim);
     {
+        float pad = fmaxf(t->border_w, uw_hair(ui));
+        float inner_h = fmaxf(2.0f, bh - 2.0f * pad);
+        float seg_r = t->radius > 0 ? fminf(inner_h * 0.5f, uw_px(ui, 3)) : 0;
+        float track_r = t->radius > 0 ? fminf(bh * 0.5f, seg_r + pad) : 0;
         dyn_ui_layout track = uw_l(UW_GROW(1), UW_FIXED(bh));
-        dyn_ui_style ts = uw_s(t->frame, t->border, t->border_w, t->radius > 0 ? bh * 0.5f : 0);
+        dyn_ui_style ts = uw_s(t->frame, t->border, t->border_w, track_r);
         track.dir = DYN_UI_ROW;
-        track.gap = uw_hair(ui);
+        track.gap = uw_px(ui, 2);
         track.clip_x = track.clip_y = DYN_UI_CLIP_ONLY;
+        uw_pad(&track, pad, pad);
         dyn_ui_open(ui, 0, &track, &ts);
         if (denom > 0) {
             for (k = 0; k < count; k++) {
                 double v = segs[k].value;
+                dyn_ui_layout sl;
+                dyn_ui_style ss;
                 if (!(v > 0) || !isfinite(v))
                     continue;
-                uw_rect(ui, uw_l(UW_GROW((float)(v / denom)), UW_GROW(1)), segs[k].color ? segs[k].color : pal[k % 8]);
+                sl = uw_l(UW_GROW((float)(v / denom)), UW_GROW(1));
+                ss = uw_s(segs[k].color ? segs[k].color : pal[k % 8], 0, 0, seg_r);
+                dyn_ui_open(ui, 0, &sl, &ss);
+                dyn_ui_close(ui);
             }
             if (total > sum)
                 uw_rect(ui, uw_l(UW_GROW((float)((total - sum) / denom)), UW_GROW(1)), 0);

@@ -1206,6 +1206,92 @@ function countNonBg(buf, bg) {
         ok(r0 && r79 && r79.y > r0.y + 800, `ui_bht hash index resolves exact box rects for >64 boxes (y0=${r0?.y}, y79=${r79?.y})`);
         cb.close();
     }
+
+    // 21. Responsive & visual audit regressions (mobile, tablet, desktop)
+    {
+        // (a) Narrow copyField preserves Copy button clickability inside DYN_UI_CLIP_ONLY container
+        const cc = new ui.Context({ width: 240, height: 120, clock: "manual" });
+        let cfRect = null, copied = false;
+        const drawCf = (u) => {
+            u.card("Token", () => {
+                if (u.copyField("CLI Connect", "dyna cluster connect prod-us-east-1-very-long-hostname")) copied = true;
+                cfRect = u.lastRect();
+            });
+        };
+        cc.frame(drawCf); cc.frame(drawCf);
+        cc.pointer({ x: cfRect.x + cfRect.width - 14, y: cfRect.y + cfRect.height - 12, buttons: 1 }); cc.frame(drawCf);
+        cc.pointer({ x: cfRect.x + cfRect.width - 14, y: cfRect.y + cfRect.height - 12, buttons: 0 }); cc.frame(drawCf);
+        ok(copied === true, `narrow copyField preserves full clickable Copy button (rect=${JSON.stringify(cfRect)})`);
+        cc.close();
+
+        // (b) pinInput renders visible label above digit boxes while keeping lastRect() on interactive row
+        const cp = new ui.Context({ width: 320, height: 160, clock: "manual" });
+        let rNamed = null, rAnon = null;
+        cp.frame((u) => { u.pinInput("2FA PIN", "12", { length: 4 }); rNamed = u.lastRect(); });
+        cp.frame((u) => { u.pinInput("2FA PIN", "12", { length: 4 }); rNamed = u.lastRect(); });
+        cp.frame((u) => { u.pinInput("##pin", "12", { length: 4 }); rAnon = u.lastRect(); });
+        cp.frame((u) => { u.pinInput("##pin", "12", { length: 4 }); rAnon = u.lastRect(); });
+        ok(rNamed && rAnon && rNamed.y > rAnon.y + 8 && Math.abs(rNamed.height - rAnon.height) < 1,
+            `pinInput renders visible label above digit row (yNamed=${rNamed?.y}, yAnon=${rAnon?.y})`);
+        cp.close();
+
+        // (c) split pane wraps u.text({ wrap: true }) vertically to pane width instead of single-line overflow
+        const cs = new ui.Context({ width: 420, height: 300, clock: "manual" });
+        let rWrap = null;
+        const drawSp = (u) => {
+            u.split("##spw", 0.5, () => u.label("Left"), () => {
+                u.text("Hello, this is a long paragraph inside a split pane that must wrap across multiple lines cleanly.", { wrap: true });
+                rWrap = u.lastRect();
+            });
+        };
+        cs.frame(drawSp); cs.frame(drawSp);
+        ok(rWrap && rWrap.width <= 210 && rWrap.height >= 45,
+            `split pane wraps text vertically to pane width (w=${rWrap?.width}, h=${rWrap?.height})`);
+        cs.close();
+
+        // (d) grid equalizes mixed-height stat cards in the same row
+        const cg = new ui.Context({ width: 800, height: 240, clock: "manual" });
+        let s0 = null, s1 = null;
+        const drawGr = (u) => {
+            u.grid({ columns: 2, gap: 10 }, () => {
+                u.stat("Requests", "48.9k", { delta: "+12%", trend: "up", sparkline: [1, 2, 3, 4, 5] }); s0 = u.lastRect();
+                u.stat("Error Rate", "0.04%", { delta: "nominal", trend: "flat" }); s1 = u.lastRect();
+            });
+        };
+        cg.frame(drawGr); cg.frame(drawGr);
+        ok(s0 && s1 && Math.abs(s0.height - s1.height) < 1 && s0.height >= 60,
+            `grid stretches mixed-height stat cards to equal row height (h0=${s0?.height}, h1=${s1?.height})`);
+        cg.close();
+
+        // (e) compact navRail preserves enough width for "Telemetry" next to a wide sibling panel
+        const cn = new ui.Context({ width: 844, height: 390, scale: 2, insets: [47, 0, 47, 21], touch: true, clock: "manual" });
+        cn.theme({ ...ui.themes.dark, font: 1, fontSize: 13 });
+        let rRail = null;
+        const drawNr = (u) => {
+            u.row({ width: "grow", height: "grow", gap: 0 }, () => {
+                u.navRail("##nr", ["Overview", "Telemetry", "Security", "Settings"], 0);
+                rRail = u.lastRect();
+                u.panel("##p", () => u.text("A very wide dashboard body".repeat(10)));
+            });
+        };
+        cn.frame(drawNr); cn.frame(drawNr);
+        ok(rRail && rRail.width >= 82, `compact navRail keeps label-safe min width under sibling shrink (w=${rRail?.width})`);
+        cn.close();
+
+        // (f) single-line textField in touch mode vertically centers IME caret inside 44pt box
+        const ct = new ui.Context({ width: 412, height: 300, scale: 2, touch: true, clock: "manual" });
+        let rTf = null;
+        const drawTf = (u) => { u.textField("Name", "Ada"); rTf = u.lastRect(); };
+        ct.frame(drawTf); ct.frame(drawTf);
+        ct.pointer({ kind: "touch", x: rTf.x + 20, y: rTf.y + rTf.height / 2, buttons: 1 }); ct.frame(drawTf);
+        ct.pointer({ kind: "touch", x: rTf.x + 20, y: rTf.y + rTf.height / 2, buttons: 0 }); ct.frame(drawTf);
+        const ti = ct.textInput;
+        const topGap = ti ? (ti.y - rTf.y) : -1;
+        const botGap = ti ? ((rTf.y + rTf.height) - (ti.y + ti.height)) : -1;
+        ok(ti && Math.abs(topGap - botGap) <= 2,
+            `touch textField vertically centers text/caret inside 44pt box (topGap=${topGap.toFixed(1)}, botGap=${botGap.toFixed(1)})`);
+        ct.close();
+    }
 }
 
 print(`test_ui_rich: ${pass} pass, ${fail} fail`);

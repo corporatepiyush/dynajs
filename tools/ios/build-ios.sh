@@ -224,6 +224,7 @@ app_build(){
     -framework UIKit -framework Foundation -framework Metal -framework QuartzCore \
     -framework CoreGraphics -framework CoreMotion -framework CoreHaptics -framework GameController \
     -framework AudioToolbox -framework AVFoundation -framework CoreAudio -framework CoreVideo \
+    -framework CoreBluetooth -framework CoreMedia \
     -framework CoreFoundation -lcompression -liconv -lm -lpthread \
     || die "DynaJS.app link failed"
   cp "$ROOT/tools/ios/Info.plist" "$BUNDLE/Info.plist"

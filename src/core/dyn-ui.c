@@ -89,7 +89,7 @@ static void ui_vec_trim(ui_vec* v)
 
 static void* ui_vec_push(ui_vec* v)
 {
-    if (ui_vec_reserve(v, v->n + 1))
+    if (ui_vec_reserve(v, v->n + 1) || !v->p)
         return NULL;
     return (char*)v->p + v->n++ * v->esz;
 }
@@ -2870,11 +2870,11 @@ static void ui_grow_axis(dyn_ui_t* ui, int axis)
             }
             if (sz->kind == DYN_UI_PERCENT)
                 v = inner * sz->value;
-            else if (!main && sz->kind == DYN_UI_GROW)
+            else if (!main && (sz->kind == DYN_UI_GROW || (grid && axis == 1 && ch->kind == UI_EL_BOX && sz->kind == DYN_UI_FIT && e->layout.align_y == DYN_UI_START)))
                 v = (wraps || grid) && lh_tab && chw->line >= 0 && chw->line < nlines ? lh_tab[chw->line] : inner;
             else
                 v = fit;
-            if (!main && sz->kind != DYN_UI_FIXED && v > inner && !ui_clips(e, axis) && !wraps && !grid) {
+            if (!main && sz->kind != DYN_UI_FIXED && v > inner && !ui_scrolls(e, axis) && !wraps && !grid) {
                 float mn = axis ? chw->min_h : chw->min_w;
                 v = inner > mn ? inner : mn;
             }
@@ -2917,7 +2917,7 @@ static void ui_grow_axis(dyn_ui_t* ui, int axis)
                 break;
             rem -= given;
         }
-        if (rem < -0.01f && !ui_clips(e, axis)) {
+        if (rem < -0.01f && !ui_scrolls(e, axis)) {
             float cap = 0;
             for (c = e->first; c >= 0; c = els[c].next) {
                 const ui_el* ch = &els[c];
@@ -3477,14 +3477,20 @@ static void ui_emit_scrollbars(dyn_ui_t* ui, const ui_el* e, const ui_el_work* w
         if (!ui_scrolls(e, a) || content <= view + 0.5f || view <= 0)
             continue;
         if (a) {
-            track.x = w->box.x + w->box.w - bw - 1;
-            track.y = w->box.y + 1;
+            float ins_r = e->id == 0x5C3EE700u ? ui->insets[2] : 0;
+            float dock_t = e->id == 0x5C3EE700u ? fmaxf(ui->insets[1], e->layout.pad_t - ui->rt.window_pad) : 0;
+            float dock_b = e->id == 0x5C3EE700u ? fmaxf(ui->insets[3], e->layout.pad_b - ui->rt.window_pad) : 0;
+            track.x = w->box.x + w->box.w - ins_r - bw - 1;
+            track.y = w->box.y + dock_t + 1;
             track.w = bw;
-            track.h = w->box.h - 2;
+            track.h = w->box.h - dock_t - dock_b - 2;
         } else {
-            track.x = w->box.x + 1;
-            track.y = w->box.y + w->box.h - bw - 1;
-            track.w = w->box.w - 2;
+            float ins_l = e->id == 0x5C3EE700u ? ui->insets[0] : 0;
+            float ins_r = e->id == 0x5C3EE700u ? ui->insets[2] : 0;
+            float dock_b = e->id == 0x5C3EE700u ? fmaxf(ui->insets[3], e->layout.pad_b - ui->rt.window_pad) : 0;
+            track.x = w->box.x + ins_l + 1;
+            track.y = w->box.y + w->box.h - dock_b - bw - 1;
+            track.w = w->box.w - ins_l - ins_r - 2;
             track.h = bw;
         }
         track_len = a ? track.h : track.w;
@@ -5344,7 +5350,7 @@ _Static_assert(sizeof(((dyn_ui_t*)0)->tpath[0]) == UI_T_MAXP * sizeof(ui_pt), "t
 
 static int ui_t_batch(dyn_ui_t* ui, uint32_t tex, const dyn_ui_rect* clip)
 {
-    dyn_ui_batch* b = ui->tbatch.n ? (dyn_ui_batch*)ui->tbatch.p + ui->tbatch.n - 1 : NULL;
+    dyn_ui_batch* b = (ui->tbatch.p && ui->tbatch.n) ? (dyn_ui_batch*)ui->tbatch.p + ui->tbatch.n - 1 : NULL;
     if (b && b->texture == tex && !memcmp(&b->clip, clip, sizeof(*clip)))
         return 0;
     if (b && b->count == 0) {
@@ -5780,7 +5786,7 @@ static int ui_t_inside_clip(const dyn_ui_rect* cl, float x0, float y0, float x1,
 // Reuses the active batch without splitting scissor state when the primitive is strictly inside both clips.
 static int ui_t_batch_for(dyn_ui_t* ui, uint32_t tex, const dyn_ui_rect* clip, float x0, float y0, float x1, float y1)
 {
-    dyn_ui_batch* b = ui->tbatch.n ? (dyn_ui_batch*)ui->tbatch.p + ui->tbatch.n - 1 : NULL;
+    dyn_ui_batch* b = (ui->tbatch.p && ui->tbatch.n) ? (dyn_ui_batch*)ui->tbatch.p + ui->tbatch.n - 1 : NULL;
     if (b && b->texture == tex) {
         if (!memcmp(&b->clip, clip, sizeof(*clip)))
             return 0;

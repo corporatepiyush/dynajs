@@ -1786,10 +1786,19 @@ JSValue uib_key_value(JSContext* ctx, JSValueConst this_val, int argc, JSValueCo
         return JS_EXCEPTION;
     }
     if (cols == 0) {
-        double lw = (double)u->w / (double)u->scale;
+        dyn_ui_id key = dyn_ui_id_of(u->ui, label, ln);
+        dyn_ui_rect prev;
+        double lw = ((double)u->w - (double)u->insets_px[0] - (double)u->insets_px[2]) / (double)u->scale;
         double lh = (double)u->h / (double)u->scale;
-        cols = lw >= 840 && lh >= 480 ? 3 : (lw >= 520 || lh < 480) ? 2
-                                                                    : 1;
+        double avail = lw;
+        if (dyn_ui_box(u->ui, key, &prev) && prev.w > 0 && prev.w <= (float)u->w)
+            avail = (double)prev.w / (double)u->scale;
+        if (avail < 340.0)
+            cols = 1;
+        else if (avail < 620.0 || lh < 480.0 || (count == 4 && avail < 720.0))
+            cols = 2;
+        else
+            cols = 3;
     }
     if (count > 32) {
         items = dyn_nat_malloc((size_t)count * sizeof(*items));
