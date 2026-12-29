@@ -3842,7 +3842,8 @@ RCPT TO:<x@y>
       TSAN_OPTIONS="$tsan_opt" ./.obj-tsan/dynajs "$mlf" > "$tlog" 2>&1; trc=$?
       if grep -q "WARNING: ThreadSanitizer\|SUMMARY: ThreadSanitizer" "$tlog"; then
         echo "FAIL: dyna:ml thread-per-call reported by ThreadSanitizer in $mlf (full report: $tlog)"
-        grep "SUMMARY: ThreadSanitizer" "$tlog" | sort | uniq -c | head -8; return 1
+        grep "SUMMARY: ThreadSanitizer" "$tlog" | sort | uniq -c | head -8
+        grep -A 40 -m 1 "WARNING: ThreadSanitizer" "$tlog" || true; return 1
       fi
       [ "$trc" = 0 ] && grep -q "^test_ml_async: [0-9]* passed, 0 failed" "$tlog" || { echo "FAIL: $mlf exit $trc under TSan"; tail -6 "$tlog"; return 1; }
       echo "tsan: $mlf race-free ($(grep '^test_ml_async' "$tlog"))"

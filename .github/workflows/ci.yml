@@ -252,7 +252,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          CHECKS="dts-bundle,dts-bundle-selftest,dts-tsc,no-comments,script-usage,script-usage-selftest,error-identifiers,error-identifiers-selftest,generated,generated-selftest,readme-examples,defects-selftest,repo-rules-selftest,fuzz-selftest,harden-selftest,bench-smoke-selftest,cparse-selftest,android-smoke-selftest,hardening,codegraph"
+          CHECKS="dts-bundle,dts-bundle-selftest,dts-tsc,no-comments,script-usage,script-usage-selftest,error-identifiers,error-identifiers-selftest,generated,generated-selftest,readme-examples,readme-examples-selftest,defects-selftest,repo-rules-selftest,fuzz-selftest,harden-selftest,bench-smoke-selftest,cparse-selftest,android-smoke-selftest,hardening,codegraph"
           ./dynajs tools/static-checks.js --only "$CHECKS" --fresh
 
       - name: Run strict PR-diff C gates (Clang/GCC -Werror, analyzers, CTU, DoD, sweep)
@@ -467,13 +467,23 @@ jobs:
           bash tests/gen_ca_bundle.sh
           NCPU="$(nproc)"
 
+          dump_fail_logs() {
+            for f in .obj/ctest/*.log; do
+              [ -f "$f" ] || continue
+              if grep -qE "END .* FAIL" "$f" 2>/dev/null; then
+                echo "=== FAIL LOG: $f ==="
+                tail -n 60 "$f"
+              fi
+            done
+          }
+
           echo "=== 1. SAN_TARGETS under tests/ctest/run.sh --san ==="
           mapfile -t SAN_LIST < <(awk '/^SAN_TARGETS="/,/^"/' tests/ctest/run.sh | tr -d '"' | grep -v '^SAN_TARGETS=' | grep .)
-          P="$NCPU" tests/ctest/run.sh --san "${SAN_LIST[@]}"
+          P="$NCPU" tests/ctest/run.sh --san "${SAN_LIST[@]}" || { dump_fail_logs; exit 1; }
 
           echo "=== 2. OOM & interrupt sweep probes ==="
           mapfile -t PROBE_LIST < <(tests/ctest/run.sh list probes)
-          P="$NCPU" tests/ctest/run.sh "${PROBE_LIST[@]}"
+          P="$NCPU" tests/ctest/run.sh "${PROBE_LIST[@]}" || { dump_fail_logs; exit 1; }
 
           echo "=== 3. ASan+UBSan JS smoke across all module directories ==="
           MODS="$(find tests -mindepth 2 -maxdepth 2 -name 'test_*.js' | cut -d/ -f2 | sort -u | grep -vxE 'lib|ctest|ref|corpus|interop|blackbox|agent|sdl|ui|raylib|uring' | paste -sd, -)"
@@ -657,7 +667,8 @@ jobs:
 
   gcc-macos:
     name: GCC Latest Build & Black-Box Gate (macos)
-    needs: [test-data]
+    needs: [test-data, c-tests-macos]
+    if: ${{ !cancelled() && needs.test-data.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -691,10 +702,10 @@ jobs:
 
   static-and-analyzers-macos:
     name: Static Gates & Analyzers (macos)
-    needs: [build-macos, c-tests-macos, test-data]
+    needs: [build-macos, gcc-macos, test-data]
     if: ${{ !cancelled() && needs.build-macos.result == 'success' && needs.test-data.result == 'success' }}
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
@@ -751,7 +762,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          CHECKS="dts-bundle,dts-bundle-selftest,dts-tsc,no-comments,script-usage,script-usage-selftest,error-identifiers,error-identifiers-selftest,generated,generated-selftest,readme-examples,defects-selftest,repo-rules-selftest,fuzz-selftest,harden-selftest,bench-smoke-selftest,cparse-selftest,android-smoke-selftest,hardening,codegraph,core-purity,ds-binding-purity,bench-smoke,readme-examples-selftest,harden"
+          CHECKS="dts-bundle,dts-bundle-selftest,dts-tsc,no-comments,script-usage,script-usage-selftest,error-identifiers,error-identifiers-selftest,generated,generated-selftest,readme-examples,defects-selftest,repo-rules-selftest,fuzz-selftest,harden-selftest,bench-smoke-selftest,cparse-selftest,android-smoke-selftest,hardening,codegraph,core-purity,ds-binding-purity,bench-smoke,readme-examples-selftest"
           ./dynajs tools/static-checks.js --only "$CHECKS" --fresh
 
       - name: Run full-tree GCC -fanalyzer gate (macOS baseline)
@@ -807,15 +818,11 @@ jobs:
           done
 
   js-tests-macos:
-    name: JS Suites (macos, shard ${{ matrix.shard }}/2)
-    needs: [build-macos, gcc-macos, test-data]
+    name: JS Suites (macos)
+    needs: [build-macos, test-data]
     if: ${{ !cancelled() && needs.build-macos.result == 'success' && needs.test-data.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1]
     steps:
       - uses: actions/checkout@v7
 
@@ -836,7 +843,7 @@ jobs:
           key: ci-test-data-v3-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt', 'tools/fetch-ui-deps.sh') }}
           fail-on-cache-miss: true
 
-      - name: Run JS test shard ${{ matrix.shard }}/2
+      - name: Run all JS suites on macOS
         shell: bash
         env:
           DYNA_COMPAT_ONLY: "1"
@@ -847,20 +854,16 @@ jobs:
           mkdir -p .obj .agent-work
           chmod +x ./dynajs ./dynajs-core tests/bjson.so tests/park_sweep.so
           bash tests/gen_ca_bundle.sh
-          mapfile -t SHARD_SUITES < <(tests/suites.sh | awk -v i="${{ matrix.shard }}" -v n="2" '(NR - 1) % n == i')
-          echo "Running ${#SHARD_SUITES[@]} JS suites on macos (shard ${{ matrix.shard }}/2)"
-          tools/run-tests-parallel.sh "${SHARD_SUITES[@]}"
+          mapfile -t ALL_SUITES < <(tests/suites.sh)
+          echo "Running ${#ALL_SUITES[@]} JS suites on macos"
+          tools/run-tests-parallel.sh "${ALL_SUITES[@]}"
 
   c-tests-macos:
-    name: C Unit & TSan Suites (macos, shard ${{ matrix.shard }}/2)
+    name: C Unit & TSan Suites (macos)
     needs: [build-macos, js-tests-macos, test-data]
     if: ${{ !cancelled() && needs.build-macos.result == 'success' && needs.test-data.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1]
     steps:
       - uses: actions/checkout@v7
 
@@ -890,7 +893,7 @@ jobs:
           key: ci-obj-rel-v1-macos-${{ github.sha }}-${{ github.run_id }}
           fail-on-cache-miss: true
 
-      - name: Run C test shard ${{ matrix.shard }}/2 on macOS
+      - name: Run all C unit & TSan suites on macOS
         shell: bash
         env:
           DYNA_COMPAT_ONLY: "1"
@@ -905,10 +908,10 @@ jobs:
           for p in libdynajs.a ./dynajs ./dynajs-core .obj-san/dynajs; do [ -f "$p" ] && touch "$p"; done
           bash tests/gen_ca_bundle.sh
           NCPU="$(sysctl -n hw.ncpu)"
-          mapfile -t SHARD_CTESTS < <(tests/ctest/run.sh list | awk -v i="${{ matrix.shard }}" -v n="2" '(NR - 1) % n == i')
-          echo "Running ${#SHARD_CTESTS[@]} C test targets on macos (shard ${{ matrix.shard }}/2, P=$NCPU)"
+          mapfile -t ALL_CTESTS < <(tests/ctest/run.sh list)
+          echo "Running ${#ALL_CTESTS[@]} C test targets on macos (P=$NCPU)"
           rc=0
-          P="$NCPU" tests/ctest/run.sh "${SHARD_CTESTS[@]}" || rc=$?
+          P="$NCPU" tests/ctest/run.sh "${ALL_CTESTS[@]}" || rc=$?
           if [ "$rc" -ne 0 ]; then
             for f in .obj/ctest/*.log; do
               [ -f "$f" ] || continue
@@ -977,13 +980,23 @@ jobs:
           bash tests/gen_ca_bundle.sh
           NCPU="$(sysctl -n hw.ncpu)"
 
+          dump_fail_logs() {
+            for f in .obj/ctest/*.log; do
+              [ -f "$f" ] || continue
+              if grep -qE "END .* FAIL" "$f" 2>/dev/null; then
+                echo "=== FAIL LOG: $f ==="
+                tail -n 60 "$f"
+              fi
+            done
+          }
+
           echo "=== 1. SAN_TARGETS under tests/ctest/run.sh --san ==="
           mapfile -t SAN_LIST < <(awk '/^SAN_TARGETS="/,/^"/' tests/ctest/run.sh | tr -d '"' | grep -v '^SAN_TARGETS=' | grep .)
-          P="$NCPU" tests/ctest/run.sh --san "${SAN_LIST[@]}"
+          P="$NCPU" tests/ctest/run.sh --san "${SAN_LIST[@]}" || { dump_fail_logs; exit 1; }
 
           echo "=== 2. OOM & interrupt sweep probes ==="
           mapfile -t PROBE_LIST < <(tests/ctest/run.sh list probes)
-          P="$NCPU" tests/ctest/run.sh "${PROBE_LIST[@]}"
+          P="$NCPU" tests/ctest/run.sh "${PROBE_LIST[@]}" || { dump_fail_logs; exit 1; }
 
           echo "=== 3. ASan+UBSan JS smoke across all module directories ==="
           MODS="$(find tests -mindepth 2 -maxdepth 2 -name 'test_*.js' | cut -d/ -f2 | sort -u | grep -vxE 'lib|ctest|ref|corpus|interop|blackbox|agent|sdl|ui|raylib|uring' | paste -sd, -)"
