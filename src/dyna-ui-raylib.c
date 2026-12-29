@@ -343,8 +343,89 @@ static void rlb_bind_attribs(unsigned int vbo, unsigned int ebo, int pos_loc, in
     rlEnableVertexBufferElement(ebo);
 }
 
+static int rlb_upload_bufs(rlb* b, const dyn_ui_gvertex* v, size_t vmin, size_t cnv, const uint32_t* idx, size_t cstart, size_t cni)
+{
+    size_t j;
+    if (cnv > 65535u || cni > (size_t)INT_MAX / sizeof(uint16_t))
+        return -1;
+    if (cnv > b->vbuf_cap) {
+        size_t nc = b->vbuf_cap ? b->vbuf_cap : 1024;
+        rlb_vtx* nb_v;
+        while (nc < cnv)
+            nc *= 2;
+        if (nc > 65535u)
+            nc = 65535u;
+        nb_v = dyn_nat_realloc(b->vbuf, nc * sizeof(rlb_vtx));
+        if (!nb_v)
+            return -1;
+        b->vbuf = nb_v;
+        b->vbuf_cap = nc;
+    }
+    if (cni > b->ibuf_cap) {
+        size_t nc = b->ibuf_cap ? b->ibuf_cap : 2048;
+        uint16_t* nb_i;
+        while (nc < cni)
+            nc *= 2;
+        nb_i = dyn_nat_realloc(b->ibuf, nc * sizeof(uint16_t));
+        if (!nb_i)
+            return -1;
+        b->ibuf = nb_i;
+        b->ibuf_cap = nc;
+    }
+    for (j = 0; j < cnv; j++) {
+        const dyn_ui_gvertex* src = &v[vmin + j];
+        uint32_t c = src->color;
+        b->vbuf[j].x = src->x;
+        b->vbuf[j].y = src->y;
+        b->vbuf[j].u = src->u;
+        b->vbuf[j].v = src->v;
+        b->vbuf[j].r = (uint8_t)(c >> 24);
+        b->vbuf[j].g = (uint8_t)(c >> 16);
+        b->vbuf[j].b = (uint8_t)(c >> 8);
+        b->vbuf[j].a = (uint8_t)c;
+    }
+    if (vmin == 0) {
+        for (j = 0; j < cni; j++)
+            b->ibuf[j] = (uint16_t)idx[cstart + j];
+    } else {
+        uint32_t base = (uint32_t)vmin;
+        for (j = 0; j < cni; j++)
+            b->ibuf[j] = (uint16_t)(idx[cstart + j] - base);
+    }
+    if (!b->vbo || cnv > b->vbo_cap) {
+        size_t nc = b->vbo_cap ? b->vbo_cap : 1024;
+        while (nc < cnv)
+            nc *= 2;
+        if (nc > 65535u)
+            nc = 65535u;
+        if (b->vbo)
+            rlUnloadVertexBuffer(b->vbo);
+        b->vbo = rlLoadVertexBuffer(NULL, (int)(nc * sizeof(rlb_vtx)), true);
+        b->vbo_cap = b->vbo ? nc : 0;
+        b->vao_dirty = 1;
+    }
+    if (!b->ebo || cni > b->ebo_cap) {
+        size_t nc = b->ebo_cap ? b->ebo_cap : 2048;
+        while (nc < cni)
+            nc *= 2;
+        if (b->ebo)
+            rlUnloadVertexBuffer(b->ebo);
+        b->ebo = rlLoadVertexBufferElement(NULL, (int)(nc * sizeof(uint16_t)), true);
+        b->ebo_cap = b->ebo ? nc : 0;
+        b->vao_dirty = 1;
+    }
+    if (!b->vbo || !b->ebo)
+        return -1;
+    rlUpdateVertexBuffer(b->vbo, b->vbuf, (int)(cnv * sizeof(rlb_vtx)), 0);
+    rlUpdateVertexBufferElements(b->ebo, b->ibuf, (int)(cni * sizeof(uint16_t)), 0);
+    rlDisableVertexBuffer();
+    rlDisableVertexBufferElement();
+    return 0;
+}
+
 // Indexed VBO+EBO GPU path (GL 3.3 and GLES 2.0 via 16-bit rlDrawVertexArrayElements).
-// Reuses GPU buffers across unchanged frames (dyn_ui_tess_serial) and scales density in the MVP matrix.
+// Reuses GPU buffers across unchanged frames (dyn_ui_tess_serial), scales density in MVP,
+// and chunks frames exceeding 65,535 vertices via triangle-aligned vertex rebasing.
 static int rlb_draw_indexed(rlb* b, dyn_ui_t* ui, const dyn_ui_gvertex* v, size_t nv, const uint32_t* idx, size_t ni,
     const dyn_ui_batch* bt, size_t nb, float d)
 {
@@ -352,14 +433,14 @@ static int rlb_draw_indexed(rlb* b, dyn_ui_t* ui, const dyn_ui_gvertex* v, size_
     int* locs = rlGetShaderLocsDefault();
     int pos_loc, uv_loc, col_loc, mvp_loc, diff_loc, map_loc;
     uint64_t tser;
-    int need_upload, using_vao = 0, scissor_on = 0, scissor_valid = 0;
+    int chunked, using_vao = 0, scissor_on = 0, scissor_valid = 0;
     int sx = 0, sy = 0, sw = 0, shh = 0;
     unsigned int cur_tex = 0;
     Matrix mvp;
     size_t i;
     if (nv == 0 || ni == 0 || nb == 0)
         return 1;
-    if (nv > 65535u || ni > (size_t)INT_MAX / sizeof(uint16_t) || !sh || !locs)
+    if (!sh || !locs)
         return 0;
     pos_loc = locs[RL_SHADER_LOC_VERTEX_POSITION];
     uv_loc = locs[RL_SHADER_LOC_VERTEX_TEXCOORD01];
@@ -369,81 +450,35 @@ static int rlb_draw_indexed(rlb* b, dyn_ui_t* ui, const dyn_ui_gvertex* v, size_
     map_loc = locs[RL_SHADER_LOC_MAP_DIFFUSE];
     if (pos_loc < 0 || uv_loc < 0 || col_loc < 0 || mvp_loc < 0)
         return 0;
+    chunked = nv > 65535u || ni > (size_t)INT_MAX / sizeof(uint16_t);
+    if (chunked) {
+        // Pre-validate that every triangle spans < 65,535 vertices so chunking never leaves a partial frame.
+        size_t k;
+        for (i = 0; i < nb; i++) {
+            uint32_t end = bt[i].first + (bt[i].count / 3u) * 3u;
+            for (k = bt[i].first; k < end; k += 3) {
+                uint32_t i0 = idx[k], i1 = idx[k + 1], i2 = idx[k + 2];
+                uint32_t lo = i0 < i1 ? (i0 < i2 ? i0 : i2) : (i1 < i2 ? i1 : i2);
+                uint32_t hi = i0 > i1 ? (i0 > i2 ? i0 : i2) : (i1 > i2 ? i1 : i2);
+                if (hi - lo >= 65535u)
+                    return 0;
+            }
+        }
+    }
     for (i = 0; i < nb; i++)
         if (bt[i].texture != DYN_UI_TEX_ATLAS && bt[i].count > 0)
             (void)rlb_image(b, ui, bt[i].texture);
-    tser = dyn_ui_tess_serial(ui);
-    need_upload = !b->vbo || !b->ebo || tser == 0 || b->gpu_serial != tser || b->gpu_nv != nv || b->gpu_ni != ni;
-    if (need_upload) {
-        size_t j;
-        if (nv > b->vbuf_cap) {
-            size_t nc = b->vbuf_cap ? b->vbuf_cap : 1024;
-            rlb_vtx* nb_v;
-            while (nc < nv)
-                nc *= 2;
-            if (nc > 65535u)
-                nc = 65535u;
-            nb_v = dyn_nat_realloc(b->vbuf, nc * sizeof(rlb_vtx));
-            if (!nb_v)
+    if (!chunked) {
+        tser = dyn_ui_tess_serial(ui);
+        if (!b->vbo || !b->ebo || tser == 0 || b->gpu_serial != tser || b->gpu_nv != nv || b->gpu_ni != ni) {
+            if (rlb_upload_bufs(b, v, 0, nv, idx, 0, ni))
                 return 0;
-            b->vbuf = nb_v;
-            b->vbuf_cap = nc;
+            b->gpu_serial = tser;
+            b->gpu_nv = nv;
+            b->gpu_ni = ni;
         }
-        if (ni > b->ibuf_cap) {
-            size_t nc = b->ibuf_cap ? b->ibuf_cap : 2048;
-            uint16_t* nb_i;
-            while (nc < ni)
-                nc *= 2;
-            nb_i = dyn_nat_realloc(b->ibuf, nc * sizeof(uint16_t));
-            if (!nb_i)
-                return 0;
-            b->ibuf = nb_i;
-            b->ibuf_cap = nc;
-        }
-        for (j = 0; j < nv; j++) {
-            uint32_t c = v[j].color;
-            b->vbuf[j].x = v[j].x;
-            b->vbuf[j].y = v[j].y;
-            b->vbuf[j].u = v[j].u;
-            b->vbuf[j].v = v[j].v;
-            b->vbuf[j].r = (uint8_t)(c >> 24);
-            b->vbuf[j].g = (uint8_t)(c >> 16);
-            b->vbuf[j].b = (uint8_t)(c >> 8);
-            b->vbuf[j].a = (uint8_t)c;
-        }
-        for (j = 0; j < ni; j++)
-            b->ibuf[j] = (uint16_t)idx[j];
-        if (!b->vbo || nv > b->vbo_cap) {
-            size_t nc = b->vbo_cap ? b->vbo_cap : 1024;
-            while (nc < nv)
-                nc *= 2;
-            if (nc > 65535u)
-                nc = 65535u;
-            if (b->vbo)
-                rlUnloadVertexBuffer(b->vbo);
-            b->vbo = rlLoadVertexBuffer(NULL, (int)(nc * sizeof(rlb_vtx)), true);
-            b->vbo_cap = b->vbo ? nc : 0;
-            b->vao_dirty = 1;
-        }
-        if (!b->ebo || ni > b->ebo_cap) {
-            size_t nc = b->ebo_cap ? b->ebo_cap : 2048;
-            while (nc < ni)
-                nc *= 2;
-            if (b->ebo)
-                rlUnloadVertexBuffer(b->ebo);
-            b->ebo = rlLoadVertexBufferElement(NULL, (int)(nc * sizeof(uint16_t)), true);
-            b->ebo_cap = b->ebo ? nc : 0;
-            b->vao_dirty = 1;
-        }
-        if (!b->vbo || !b->ebo)
-            return 0;
-        rlUpdateVertexBuffer(b->vbo, b->vbuf, (int)(nv * sizeof(rlb_vtx)), 0);
-        rlUpdateVertexBufferElements(b->ebo, b->ibuf, (int)(ni * sizeof(uint16_t)), 0);
-        rlDisableVertexBuffer();
-        rlDisableVertexBufferElement();
-        b->gpu_serial = tser;
-        b->gpu_nv = nv;
-        b->gpu_ni = ni;
+    } else {
+        b->gpu_serial = 0;
     }
     if (!b->vao_inited) {
         b->vao = rlLoadVertexArray();
@@ -473,14 +508,16 @@ static int rlb_draw_indexed(rlb* b, dyn_ui_t* ui, const dyn_ui_gvertex* v, size_
         rlSetUniform(map_loc, &slot, RL_SHADER_UNIFORM_INT, 1);
     }
     rlActiveTextureSlot(0);
-    if (b->vao && rlEnableVertexArray(b->vao)) {
-        using_vao = 1;
-        if (b->vao_dirty) {
+    if (!chunked) {
+        if (b->vao && rlEnableVertexArray(b->vao)) {
+            using_vao = 1;
+            if (b->vao_dirty) {
+                rlb_bind_attribs(b->vbo, b->ebo, pos_loc, uv_loc, col_loc);
+                b->vao_dirty = 0;
+            }
+        } else {
             rlb_bind_attribs(b->vbo, b->ebo, pos_loc, uv_loc, col_loc);
-            b->vao_dirty = 0;
         }
-    } else {
-        rlb_bind_attribs(b->vbo, b->ebo, pos_loc, uv_loc, col_loc);
     }
     for (i = 0; i < nb; i++) {
         unsigned int tex = bt[i].texture == DYN_UI_TEX_ATLAS ? b->atlas.id
@@ -517,19 +554,62 @@ static int rlb_draw_indexed(rlb* b, dyn_ui_t* ui, const dyn_ui_gvertex* v, size_
             rlEnableTexture(tex);
             cur_tex = tex;
         }
-        rlDrawVertexArrayElements(0, (int)bt[i].count, (const void*)(uintptr_t)((size_t)bt[i].first * sizeof(uint16_t)));
+        if (!chunked) {
+            rlDrawVertexArrayElements(0, (int)bt[i].count, (const void*)(uintptr_t)((size_t)bt[i].first * sizeof(uint16_t)));
+        } else {
+            size_t pos = bt[i].first, end = (size_t)bt[i].first + (size_t)(bt[i].count / 3u) * 3u;
+            while (pos < end) {
+                size_t cstart = pos;
+                uint32_t i0 = idx[pos], i1 = idx[pos + 1], i2 = idx[pos + 2];
+                uint32_t vmin = i0 < i1 ? (i0 < i2 ? i0 : i2) : (i1 < i2 ? i1 : i2);
+                uint32_t vmax = i0 > i1 ? (i0 > i2 ? i0 : i2) : (i1 > i2 ? i1 : i2);
+                pos += 3;
+                while (pos < end && (pos - cstart + 3) <= (size_t)INT_MAX / sizeof(uint16_t)) {
+                    uint32_t a0 = idx[pos], a1 = idx[pos + 1], a2 = idx[pos + 2];
+                    uint32_t tmin = a0 < a1 ? (a0 < a2 ? a0 : a2) : (a1 < a2 ? a1 : a2);
+                    uint32_t tmax = a0 > a1 ? (a0 > a2 ? a0 : a2) : (a1 > a2 ? a1 : a2);
+                    uint32_t nmin = tmin < vmin ? tmin : vmin;
+                    uint32_t nmax = tmax > vmax ? tmax : vmax;
+                    if (nmax - nmin >= 65535u)
+                        break;
+                    vmin = nmin;
+                    vmax = nmax;
+                    pos += 3;
+                }
+                if (rlb_upload_bufs(b, v, vmin, (size_t)(vmax - vmin) + 1u, idx, cstart, pos - cstart))
+                    break;
+                if (b->vao && rlEnableVertexArray(b->vao)) {
+                    if (b->vao_dirty) {
+                        rlb_bind_attribs(b->vbo, b->ebo, pos_loc, uv_loc, col_loc);
+                        b->vao_dirty = 0;
+                    }
+                    rlDrawVertexArrayElements(0, (int)(pos - cstart), NULL);
+                    rlDisableVertexArray();
+                } else {
+                    rlb_bind_attribs(b->vbo, b->ebo, pos_loc, uv_loc, col_loc);
+                    rlDrawVertexArrayElements(0, (int)(pos - cstart), NULL);
+                    rlDisableVertexAttribute((unsigned int)pos_loc);
+                    rlDisableVertexAttribute((unsigned int)uv_loc);
+                    rlDisableVertexAttribute((unsigned int)col_loc);
+                    rlDisableVertexBuffer();
+                    rlDisableVertexBufferElement();
+                }
+            }
+        }
     }
     if (scissor_on)
         rlDisableScissorTest();
     rlDisableTexture();
-    if (using_vao) {
-        rlDisableVertexArray();
-    } else {
-        rlDisableVertexAttribute((unsigned int)pos_loc);
-        rlDisableVertexAttribute((unsigned int)uv_loc);
-        rlDisableVertexAttribute((unsigned int)col_loc);
-        rlDisableVertexBuffer();
-        rlDisableVertexBufferElement();
+    if (!chunked) {
+        if (using_vao) {
+            rlDisableVertexArray();
+        } else {
+            rlDisableVertexAttribute((unsigned int)pos_loc);
+            rlDisableVertexAttribute((unsigned int)uv_loc);
+            rlDisableVertexAttribute((unsigned int)col_loc);
+            rlDisableVertexBuffer();
+            rlDisableVertexBufferElement();
+        }
     }
     rlDisableShader();
     return 1;

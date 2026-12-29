@@ -144,7 +144,7 @@ engine_srcs(){
   awk '{print $NF}' "$OUT/cc-lines.txt" | while IFS= read -r s; do
     case " $SKIP_CORE " in *" $s "*) continue ;; esac
     case $s in
-      src/core/pty/*|src/core/tty/*) continue ;;
+      src/core/pty/*|src/core/tty/*|src/core/kv/*) continue ;;
       src/modules/*) m=${s#src/modules/}; m=${m%%/*}; case " $KEEP_MODULES " in *" $m "*) echo "$s" ;; esac ;;
       src/*/*) echo "$s" ;;
       src/*) b=${s#src/}; b=${b%.c}; case " $SKIP_TOP " in *" $b "*) ;; *) echo "$s" ;; esac ;;
