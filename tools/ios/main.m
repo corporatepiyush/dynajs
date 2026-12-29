@@ -62,7 +62,7 @@ int main(int argc, char** argv)
             dup2(fd, 2);
             close(fd);
         }
-        setvbuf(stdout, NULL, _IOLBF, 0);
+        setvbuf(stdout, NULL, _IONBF, 0);
         setvbuf(stderr, NULL, _IONBF, 0);
         NSString* dest = [docs stringByAppendingPathComponent:@"app.js"];
         NSError* err = nil;
@@ -77,6 +77,6 @@ int main(int argc, char** argv)
         if (chdir(docs.fileSystemRepresentation) != 0)
             return 1;
         dyn_ios_install_keyboard_observers();
-        return dyn_cli_main(4, args);
+        return dyn_cli_main(3, args);
     }
 }

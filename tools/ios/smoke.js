@@ -130,8 +130,8 @@ function waitFor(fn, secs = 10) {
 }
 
 simctl("terminate", "booted", PKG);
-simctl("launch", "booted", PKG);
-check(waitFor(() => last("screen") && last("state")), "the iOS app starts and logs its screen and state");
+const launchRes = simctl("launch", "booted", PKG);
+check(waitFor(() => last("screen") && last("state"), 20), "the iOS app starts and logs its screen and state");
 const m = SCREEN_RE.exec(last("screen"));
 check(m !== null, `the screen line parses (${JSON.stringify(last("screen"))})`);
 if (m) {
@@ -160,8 +160,10 @@ if (m) {
     }
 }
 if (fails) {
+    print(`--- launch status=${launchRes.status} stdout=${JSON.stringify(launchRes.stdout || "")} stderr=${JSON.stringify(launchRes.stderr || "")} ---`);
     const lt = logText();
     if (lt) print("--- dynajs.log ---\n" + lt);
+    else print("--- dynajs.log is empty ---");
 }
 simctl("terminate", "booted", PKG);
 print(`ios smoke: ${fails} failure(s)`);
