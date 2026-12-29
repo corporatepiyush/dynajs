@@ -196,11 +196,14 @@ jobs:
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$BT/apksigner" verify --print-certs .obj-android/dynajs.apk
           readelf -h .obj-android/apk/lib/arm64-v8a/libmain.so | grep -q "AArch64"
-          nm -D .obj-android/apk/lib/arm64-v8a/libmain.so | grep -q "Java_org_dynajs_app_DynaActivity_nativeKeyboardInset"
-          nm -D .obj-android/apk/lib/arm64-v8a/libmain.so | grep -q "SDL_main"
+          nm -D .obj-android/apk/lib/arm64-v8a/libmain.so > /tmp/android_nm.txt
+          grep -q "Java_org_dynajs_app_DynaActivity_nativeKeyboardInset" /tmp/android_nm.txt
+          grep -q "SDL_main" /tmp/android_nm.txt
+          strings .obj-android/apk/lib/arm64-v8a/libmain.so > /tmp/android_strings.txt
           for mod in dyna:ui dyna:sdl dyna:raylib; do
-            strings .obj-android/apk/lib/arm64-v8a/libmain.so | grep -qx "$mod"
+            grep -qx "$mod" /tmp/android_strings.txt
           done
+          rm -f /tmp/android_nm.txt /tmp/android_strings.txt
 
   ios-simulator:
     name: iOS Simulator (arm64, dyna:ui + SDL3 + raylib)
@@ -229,7 +232,9 @@ jobs:
           ./dynajs tools/ios/smoke.js selftest
           tools/ios/build-ios.sh build tools/android/demo.js
           file .obj-ios/DynaJS.app/DynaJS | grep -q "arm64"
+          strings .obj-ios/DynaJS.app/DynaJS > /tmp/ios_strings.txt
           for mod in dyna:ui dyna:sdl dyna:raylib; do
-            strings .obj-ios/DynaJS.app/DynaJS | grep -qx "$mod"
+            grep -qx "$mod" /tmp/ios_strings.txt
           done
+          rm -f /tmp/ios_strings.txt
           tools/ios/build-ios.sh smoke
