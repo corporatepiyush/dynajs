@@ -138,12 +138,13 @@ EOF
 KEEP_MODULES="file libc dns metrics proxy net-tcp postgres redis http netip sdl ui"
 SKIP_TOP="dyna-tls dyna-uring dyna-aio-uring dyna-bench dyna-ui-raylib"
 SKIP_CORE="src/core/dyn-pqk.c src/core/dyn-wgcrypto.c"
-MODULE_DEFINES="-DCONFIG_NATIVE_MODULE_FILE -DCONFIG_NATIVE_MODULE_NET"
+MODULE_DEFINES="-DCONFIG_NATIVE_MODULE_FILE -DCONFIG_NATIVE_MODULE_NET -DDYN_POOL_FORCE_GENERIC"
 
 engine_srcs(){
   awk '{print $NF}' "$OUT/cc-lines.txt" | while IFS= read -r s; do
     case " $SKIP_CORE " in *" $s "*) continue ;; esac
     case $s in
+      src/core/pty/*|src/core/tty/*) continue ;;
       src/modules/*) m=${s#src/modules/}; m=${m%%/*}; case " $KEEP_MODULES " in *" $m "*) echo "$s" ;; esac ;;
       src/*/*) echo "$s" ;;
       src/*) b=${s#src/}; b=${b%.c}; case " $SKIP_TOP " in *" $b "*) ;; *) echo "$s" ;; esac ;;
@@ -223,7 +224,7 @@ app_build(){
     -framework UIKit -framework Foundation -framework Metal -framework QuartzCore \
     -framework CoreGraphics -framework CoreMotion -framework CoreHaptics -framework GameController \
     -framework AudioToolbox -framework AVFoundation -framework CoreAudio -framework CoreVideo \
-    -framework CoreFoundation -liconv -lm -lpthread \
+    -framework CoreFoundation -lcompression -liconv -lm -lpthread \
     || die "DynaJS.app link failed"
   cp "$ROOT/tools/ios/Info.plist" "$BUNDLE/Info.plist"
   cp "$app" "$BUNDLE/dynajs-app.js"

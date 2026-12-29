@@ -900,7 +900,7 @@ int dyn_net_connect_blocking(const char* host, unsigned short port, long long ti
 
 int dyn_net_peer_ip(int fd, char* out, size_t out_len, int unmap_v4)
 {
-    struct sockaddr_storage ss;
+    struct sockaddr_storage ss = { 0 };
     socklen_t sl = sizeof(ss);
     const void* ap = NULL;
     int fam;

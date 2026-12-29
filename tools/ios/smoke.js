@@ -159,6 +159,10 @@ if (m) {
         try { fs.remove(shot); } catch (e) {}
     }
 }
+if (fails) {
+    const lt = logText();
+    if (lt) print("--- dynajs.log ---\n" + lt);
+}
 simctl("terminate", "booted", PKG);
 print(`ios smoke: ${fails} failure(s)`);
 sys.exit(fails ? 1 : 0);
