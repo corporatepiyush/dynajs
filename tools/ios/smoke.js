@@ -99,6 +99,12 @@ function selftest() {
     const m = SCREEN_RE.exec("screen 393.0x852.0 pt 1179x2556 px scale 3 portrait insets 0,59,0,34");
     check(!!m && m[1] === "393.0" && m[4] === "2556" && m[7] === "0,59,0,34", "iOS screen line parses into logical size, pixels, scale and safe-area insets");
     check(SCREEN_RE.exec("screen bad") === null, "malformed screen line is rejected");
+    const tmp = `${sys.getEnv("TMPDIR") || "/tmp"}/dyna_ios_selftest_${sys.pid()}.tmp`;
+    fs.writeFile(tmp, "screen 393x852 pt 1179x2556 px scale 3 compact insets 0,59,0,34\n");
+    const txt = fs.readFile(tmp), raw = fs.readBytes(tmp);
+    fs.remove(tmp);
+    check(typeof txt === "string" && SCREEN_RE.test(txt.trim()) && raw instanceof Uint8Array && raw.length > 0,
+        "dyna:file readFile (text), readBytes (binary) and remove round-trip cleanly");
     print(`ios smoke selftest: ${fails} failure(s)`);
     sys.exit(fails ? 1 : 0);
 }
@@ -113,7 +119,7 @@ const logText = () => {
     const dir = (typeof r.stdout === "string" ? r.stdout : "").trim();
     if (!dir) return "";
     const p = dir + "/Documents/dynajs.log";
-    try { return fs.readText(p); } catch (e) { return ""; }
+    try { return fs.readFile(p); } catch (e) { return ""; }
 };
 const last = (kind) => {
     const lines = logText().split("\n").filter((l) => l.startsWith(kind + " "));
@@ -143,7 +149,7 @@ if (m) {
     const shot = `${sys.getEnv("TMPDIR") || "/tmp"}/dyna_ios_shot_${sys.pid()}.png`;
     simctl("io", "booted", "screenshot", shot);
     try {
-        const bytes = fs.readFile(shot);
+        const bytes = fs.readBytes(shot);
         const { w, h, bpp, px } = decodePng(bytes);
         let n = 0, k = 0;
         for (let y = Math.trunc(ins[1] * s); y < Math.trunc((lh - ins[3]) * s) && y < h; y += 9) {
