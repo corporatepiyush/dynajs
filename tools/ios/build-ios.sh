@@ -109,8 +109,17 @@ raylib_build(){
   got=$(git -C "$RAYLIB_SRC" rev-parse HEAD)
   [ "$got" = "$RAYLIB_COMMIT" ] || die "raylib tag $RAYLIB_VER resolved to $got, not pinned $RAYLIB_COMMIT"
   echo "ios: building raylib $RAYLIB_VER (PLATFORM=SDL, GLES2) for $IOS_SDK ($IOS_ARCH)"
+  mkdir -p "$OUT/raylib-ios-wrap"
+  cat > "$OUT/raylib-ios-wrap/CMakeLists.txt" <<'EOF'
+cmake_minimum_required(VERSION 3.22)
+project(raylib_ios_wrap C OBJC)
+add_subdirectory("${RAYLIB_SRC_DIR}" raylib_sub)
+set_source_files_properties("${RAYLIB_SRC_DIR}/src/raudio.c" TARGET_DIRECTORY raylib
+  PROPERTIES COMPILE_OPTIONS "-x;objective-c;-DMA_NO_RUNTIME_LINKING")
+EOF
   # shellcheck disable=SC2086
-  cmake -S "$RAYLIB_SRC" -B "$OUT/raylib-$RAYLIB_VER-$IOS_SDK-$IOS_ARCH-build" $GEN \
+  cmake -S "$OUT/raylib-ios-wrap" -B "$OUT/raylib-$RAYLIB_VER-$IOS_SDK-$IOS_ARCH-build" $GEN \
+    -DRAYLIB_SRC_DIR="$RAYLIB_SRC" \
     -DCMAKE_SYSTEM_NAME=iOS \
     -DCMAKE_OSX_SYSROOT="$SDK_PATH" \
     -DCMAKE_OSX_ARCHITECTURES="$IOS_ARCH" \
