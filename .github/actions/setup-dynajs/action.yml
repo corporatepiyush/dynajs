@@ -17,7 +17,7 @@ runs:
         set -euo pipefail
         PKGS="libzstd1 libbrotli1 liburing2 lz4 zip unzip dash gawk"
         if [ "${{ inputs.mode }}" != "runtime" ]; then
-          PKGS="$PKGS libssl-dev libzstd-dev libbrotli-dev liburing-dev zlib1g-dev pkg-config make perl binutils rsync file gdb"
+          PKGS="$PKGS openssl libzstd-dev libbrotli-dev liburing-dev zlib1g-dev pkg-config make perl binutils rsync file gdb"
         fi
         if [ "${{ inputs.mode }}" != "build" ]; then
           PKGS="$PKGS redis-server postgresql postgresql-client openssh-client python3-pip time"
@@ -120,9 +120,9 @@ runs:
       uses: actions/cache@v6
       with:
         path: ~/.local/dynajs-deps
-        key: linux-static-deps-v2-u26-${{ hashFiles('docker/build-sqlite.sh', 'install.sh', 'build.sh') }}
+        key: linux-static-deps-v3-u26-${{ hashFiles('docker/build-sqlite.sh', 'install.sh', 'build.sh') }}
 
-    - name: Build Linux static SQLite (& OpenSSL if needed)
+    - name: Build Linux static SQLite & OpenSSL
       if: runner.os == 'Linux' && inputs.mode != 'runtime'
       shell: bash
       run: |
@@ -132,40 +132,39 @@ runs:
         export PKG_CONFIG_PATH="$DEPS_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
         JOBS="$(nproc)"
         SQLITE_MIN="$(awk -F= '/^DEP_SQLITE_MIN=/{print $2; exit}' build.sh)"
-        OPENSSL_SERIES="$(awk -F= '/^DEP_OPENSSL_SERIES=/{print $2; exit}' build.sh)"
         OPENSSL_VERSION="$(awk -F= '/^OPENSSL_VERSION=/{print $2; exit}' install.sh)"
         OPENSSL_SHA256="$(awk -F= '/^OPENSSL_SHA256=/{print $2; exit}' install.sh)"
         CC_BUILD="$(sh tools/cc-default.sh)"
 
-        if ! pkg-config --atleast-version="$SQLITE_MIN" sqlite3 2>/dev/null; then
+        if [ ! -f "$DEPS_PREFIX/lib/libsqlite3.a" ] || ! pkg-config --atleast-version="$SQLITE_MIN" sqlite3 2>/dev/null; then
           TMP_SQ="$(mktemp -d)"
           CC="$CC_BUILD" JOBS="$JOBS" WORK="$TMP_SQ" sh docker/build-sqlite.sh "$DEPS_PREFIX"
           rm -rf "$TMP_SQ"
         fi
 
+        # Always build pinned static OpenSSL (matching install.sh): Ubuntu 26.04's
+        # libssl-dev ships stripped libcrypto.so.3 (3.5.5) whose private ossl_ht_*
+        # symbols are invisible to ThreadSanitizer suppressions in tsan-workers.
         OSSL_VER="$(pkg-config --modversion openssl 2>/dev/null || true)"
-        case "$OSSL_VER" in
-          "$OPENSSL_SERIES".*) ;;
-          *)
-            TMP_OSSL="$(mktemp -d)"
-            TGZ="openssl-$OPENSSL_VERSION.tar.gz"
-            URL="https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/$TGZ"
-            curl -fsSL -o "$TMP_OSSL/$TGZ" "$URL"
-            GOT="$(sha256sum "$TMP_OSSL/$TGZ" | awk '{print $1}')"
-            if [ "$GOT" != "$OPENSSL_SHA256" ]; then
-              echo "OpenSSL sha256 mismatch: $GOT != $OPENSSL_SHA256" >&2
-              exit 1
-            fi
-            tar -xzf "$TMP_OSSL/$TGZ" -C "$TMP_OSSL"
-            (
-              cd "$TMP_OSSL/openssl-$OPENSSL_VERSION"
-              CC="$CC_BUILD" ./Configure --prefix="$DEPS_PREFIX" --openssldir=/etc/ssl --libdir=lib no-shared no-tests >/dev/null
-              make -s -j"$JOBS"
-              make -s install_sw
-            )
-            rm -rf "$TMP_OSSL"
-            ;;
-        esac
+        if [ ! -f "$DEPS_PREFIX/lib/libcrypto.a" ] || [ "$OSSL_VER" != "$OPENSSL_VERSION" ]; then
+          TMP_OSSL="$(mktemp -d)"
+          TGZ="openssl-$OPENSSL_VERSION.tar.gz"
+          URL="https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/$TGZ"
+          curl -fsSL -o "$TMP_OSSL/$TGZ" "$URL"
+          GOT="$(sha256sum "$TMP_OSSL/$TGZ" | awk '{print $1}')"
+          if [ "$GOT" != "$OPENSSL_SHA256" ]; then
+            echo "OpenSSL sha256 mismatch: $GOT != $OPENSSL_SHA256" >&2
+            exit 1
+          fi
+          tar -xzf "$TMP_OSSL/$TGZ" -C "$TMP_OSSL"
+          (
+            cd "$TMP_OSSL/openssl-$OPENSSL_VERSION"
+            CC="$CC_BUILD" ./Configure --prefix="$DEPS_PREFIX" --openssldir=/etc/ssl --libdir=lib no-shared no-tests >/dev/null
+            make -s -j"$JOBS"
+            make -s install_sw
+          )
+          rm -rf "$TMP_OSSL"
+        fi
 
         echo "PKG_CONFIG_PATH=$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
         echo "SQLite:  $(pkg-config --modversion sqlite3)"

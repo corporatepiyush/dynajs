@@ -3838,7 +3838,8 @@ RCPT TO:<x@y>
     TSAN_OPTIONS="$tsan_opt" ./.obj-tsan/dynajs tests/core/tsan_worker_fetch.js > "$tlog" 2>&1; trc=$?
     if grep -q "WARNING: ThreadSanitizer" "$tlog"; then
       echo "FAIL: data race(s) with Workers fetching concurrently (full report: $tlog)"
-      grep "SUMMARY: ThreadSanitizer" "$tlog" | sort | uniq -c | head -8; return 1
+      grep "SUMMARY: ThreadSanitizer" "$tlog" | sort | uniq -c | head -8
+      grep -A 40 -m 1 "WARNING: ThreadSanitizer" "$tlog" || true; return 1
     fi
     [ "$trc" = 0 ] && grep -q "^tsan_worker_fetch: ok" "$tlog" || { echo "FAIL: tests/core/tsan_worker_fetch.js exit $trc"; tail -6 "$tlog"; return 1; }
     echo "tsan: Workers fetching concurrently are race-free ($(grep '^tsan_worker_fetch' "$tlog"))"
@@ -3846,7 +3847,8 @@ RCPT TO:<x@y>
     TSAN_OPTIONS="$tsan_opt" ./.obj-tsan/dynajs tests/webrtc/tsan_worker_webrtc.js > "$tlog" 2>&1; trc=$?
     if grep -q "WARNING: ThreadSanitizer" "$tlog"; then
       echo "FAIL: data race(s) with Workers running dyna:webrtc peer connections (full report: $tlog)"
-      grep "SUMMARY: ThreadSanitizer" "$tlog" | sort | uniq -c | head -8; return 1
+      grep "SUMMARY: ThreadSanitizer" "$tlog" | sort | uniq -c | head -8
+      grep -A 40 -m 1 "WARNING: ThreadSanitizer" "$tlog" || true; return 1
     fi
     [ "$trc" = 0 ] && grep -q "^tsan_worker_webrtc: ok" "$tlog" || { echo "FAIL: tests/webrtc/tsan_worker_webrtc.js exit $trc"; tail -6 "$tlog"; return 1; }
     echo "tsan: Workers running peer connections are race-free ($(grep '^tsan_worker_webrtc' "$tlog"))"
@@ -3854,7 +3856,8 @@ RCPT TO:<x@y>
     TSAN_OPTIONS="$tsan_opt" ./.obj-tsan/dynajs tests/file/test_file_async_rw.js > "$tlog" 2>&1; trc=$?
     if grep -q "WARNING: ThreadSanitizer" "$tlog"; then
       echo "FAIL: data race(s) with dyna:file.async requests on the I/O pool (full report: $tlog)"
-      grep "SUMMARY: ThreadSanitizer" "$tlog" | sort | uniq -c | head -8; return 1
+      grep "SUMMARY: ThreadSanitizer" "$tlog" | sort | uniq -c | head -8
+      grep -A 40 -m 1 "WARNING: ThreadSanitizer" "$tlog" || true; return 1
     fi
     [ "$trc" = 0 ] && grep -q "^test_file_async_rw: [0-9]* checks, 0 failed" "$tlog" || { echo "FAIL: tests/file/test_file_async_rw.js exit $trc under TSan"; tail -6 "$tlog"; return 1; }
     echo "tsan: dyna:file.async pool requests race-free ($(grep "^test_file_async_rw" "$tlog"))"
@@ -3862,7 +3865,8 @@ RCPT TO:<x@y>
     TSAN_OPTIONS="$tsan_opt" ./.obj-tsan/dynajs tests/core/tsan_signal_handlers.js > "$tlog" 2>&1; trc=$?
     if grep -q "WARNING: ThreadSanitizer" "$tlog"; then
       echo "FAIL: ThreadSanitizer report inside a native signal handler (full report: $tlog)"
-      grep "SUMMARY: ThreadSanitizer\|signal-unsafe" "$tlog" | sort | uniq -c | head -8; return 1
+      grep "SUMMARY: ThreadSanitizer\|signal-unsafe" "$tlog" | sort | uniq -c | head -8
+      grep -A 40 -m 1 "WARNING: ThreadSanitizer" "$tlog" || true; return 1
     fi
     [ "$trc" = 0 ] && grep -q "^tsan_signal_handlers: ok" "$tlog" || { echo "FAIL: tests/core/tsan_signal_handlers.js exit $trc under TSan"; tail -6 "$tlog"; return 1; }
     echo "tsan: native signal handlers are async-signal-safe ($(grep '^tsan_signal_handlers' "$tlog"))"
