@@ -186,6 +186,7 @@ struct dyn_aio {
     uint8_t corked;
     uint8_t ring_wait;
     uint8_t evl_hot;
+    uint8_t evfd_sticky;
     struct __kernel_timespec accept_backoff;
 };
 
@@ -429,6 +430,109 @@ int dyn_uring_ring_open(struct io_uring* ring, unsigned want_entries,
     return rc;
 }
 
+/* Probe for kernels missing 04fe9aeb4f3c (sticky IO_EVENTFD_OP_SIGNAL_BIT under DEFER_TASKRUN). */
+static int uaio_evfd_sticky_state;
+
+static int uaio_poll_eintr(struct pollfd* pfd, int timeout_ms)
+{
+    int pr;
+    do {
+        pr = poll(pfd, 1, timeout_ms);
+    } while (pr < 0 && errno == EINTR);
+    return pr;
+}
+
+static int uaio_probe_evfd_sticky(void)
+{
+    int st = __atomic_load_n(&uaio_evfd_sticky_state, __ATOMIC_ACQUIRE);
+    struct io_uring r;
+    struct io_uring_params p;
+    int efd = -1, pp[2] = { -1, -1 }, ring_ok = 0, detected = 0;
+
+    if (st != 0)
+        return st == 2;
+    memset(&p, 0, sizeof(p));
+    p.flags = IORING_SETUP_SINGLE_ISSUER | IORING_SETUP_DEFER_TASKRUN | IORING_SETUP_TASKRUN_FLAG;
+    if (io_uring_queue_init_params(8, &r, &p) < 0)
+        return 0;
+    ring_ok = 1;
+    efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (efd < 0 || dyn_pipe_cloexec(pp) < 0)
+        goto out;
+    dyn_fd_set_nonblock(pp[0]);
+    dyn_fd_set_nonblock(pp[1]);
+    if (io_uring_register_eventfd(&r, efd) < 0)
+        goto out;
+
+    {
+        struct io_uring_sqe* sqe = io_uring_get_sqe(&r);
+        struct pollfd pfd;
+        uint64_t v = 0;
+        char b = 'x';
+        int pr;
+
+        if (!sqe)
+            goto out;
+        io_uring_prep_poll_add(sqe, pp[0], POLLIN);
+        if (io_uring_submit(&r) < 0 || write(pp[1], &b, 1) != 1)
+            goto out;
+        pfd.fd = efd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        if (uaio_poll_eintr(&pfd, 100) != 1)
+            goto out;
+        while (read(efd, &v, sizeof(v)) > 0) {
+        }
+        (void)io_uring_get_events(&r);
+        io_uring_cq_advance(&r, io_uring_cq_ready(&r));
+        if (read(pp[0], &b, 1) != 1)
+            goto out;
+        while (read(efd, &v, sizeof(v)) > 0) {
+        }
+
+        sqe = io_uring_get_sqe(&r);
+        if (!sqe)
+            goto out;
+        io_uring_prep_poll_add(sqe, pp[0], POLLIN);
+        if (io_uring_submit(&r) < 0 || write(pp[1], &b, 1) != 1)
+            goto out;
+        pfd.revents = 0;
+        pr = uaio_poll_eintr(&pfd, 100);
+        if (pr == 1)
+            detected = 1;
+        else if (pr == 0 && (IO_URING_READ_ONCE(*r.sq.kflags) & IORING_SQ_TASKRUN))
+            detected = 2;
+    }
+
+out:
+    if (pp[0] >= 0)
+        close(pp[0]);
+    if (pp[1] >= 0)
+        close(pp[1]);
+    if (efd >= 0)
+        close(efd);
+    if (ring_ok)
+        io_uring_queue_exit(&r);
+    if (detected != 0)
+        __atomic_store_n(&uaio_evfd_sticky_state, detected, __ATOMIC_RELEASE);
+    return detected == 2;
+}
+
+static void uaio_rearm_evfd(dyn_aio_t* a)
+{
+    if (!a->evfd_sticky || a->evfd < 0)
+        return;
+    (void)io_uring_unregister_eventfd(&a->ring);
+    if (io_uring_register_eventfd(&a->ring, a->evfd) < 0)
+        return;
+    if (io_uring_cq_ready(&a->ring)
+        || (IO_URING_READ_ONCE(*a->ring.sq.kflags) & IORING_SQ_TASKRUN)) {
+        uint64_t one = 1;
+        ssize_t wr = write(a->evfd, &one, sizeof(one));
+        (void)wr;
+    }
+}
+
 dyn_aio_t* dyn_aio_new(unsigned entries, unsigned disk_workers)
 {
     static const unsigned ring_flag_sets[] = { IORING_SETUP_SINGLE_ISSUER | IORING_SETUP_DEFER_TASKRUN | IORING_SETUP_TASKRUN_FLAG, IORING_SETUP_SINGLE_ISSUER, 0 };
@@ -486,6 +590,8 @@ dyn_aio_t* dyn_aio_new(unsigned entries, unsigned disk_workers)
             (int)i, io_uring_buf_ring_mask(a->nbufs), (int)i);
     io_uring_buf_ring_advance(a->br, a->nbufs);
     a->ring_wait = (a->ring.flags & IORING_SETUP_DEFER_TASKRUN) && (a->ring.features & IORING_FEAT_EXT_ARG);
+    if (a->ring.flags & IORING_SETUP_DEFER_TASKRUN)
+        a->evfd_sticky = (uint8_t)uaio_probe_evfd_sticky();
     if (a->ring_wait)
         uaio_evl_arm(a);
     if (dyn_evloop_add(a->outer, a->evfd, DYN_EV_READ, uaio_on_ring_signal, a) < 0
@@ -1300,6 +1406,7 @@ void dyn_aio_drain(void* aio)
     dyn_evloop_poll(a->outer, 0);
     uaio_reap_closes_before_accepts(a);
     io_uring_submit(&a->ring);
+    uaio_rearm_evfd(a);
 }
 
 static void uaio_finish_task_work(dyn_aio_t* a)
@@ -1360,6 +1467,7 @@ int dyn_aio_run_us(dyn_aio_t* a, int64_t timeout_us)
     uaio_run_task_work(a);
     n = uaio_reap_closes_before_accepts(a);
     io_uring_submit(&a->ring);
+    uaio_rearm_evfd(a);
     return (int)n;
 }
 
@@ -2827,7 +2935,10 @@ int dyn_aio_set_timer(dyn_aio_t* a, unsigned period_ms)
         return -1;
     if (uaio_arm_timer(a) < 0)
         return -1;
-    return io_uring_submit(&a->ring) < 0 ? -1 : 0;
+    if (io_uring_submit(&a->ring) < 0)
+        return -1;
+    uaio_rearm_evfd(a);
+    return 0;
 }
 void dyn_aio_disk_drain(dyn_aio_t* a) { (void)a; }
 int dyn_aio_cancel(dyn_aio_t* a, dyn_aio_cb cb, void* udata)

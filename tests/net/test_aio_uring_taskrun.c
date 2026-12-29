@@ -144,6 +144,115 @@ static void on_dgram(dyn_aio_t* a, int res, const uint8_t* buf, unsigned n, cons
         dg_got++;
 }
 
+typedef struct {
+    int fd;
+    int rounds;
+} flood_args_t;
+
+static void* flood_writer(void* arg)
+{
+    flood_args_t* fa = (flood_args_t*)arg;
+    char m[64];
+    int i;
+    memset(m, 'f', sizeof(m));
+    for (i = 0; i < fa->rounds; i++) {
+        size_t off = 0;
+        while (off < sizeof(m)) {
+            ssize_t w = write(fa->fd, m + off, sizeof(m) - off);
+            if (w > 0)
+                off += (size_t)w;
+            else if (w < 0 && (errno == EINTR || errno == EAGAIN)) {
+                struct timespec ts = { 0, 100 * 1000 };
+                nanosleep(&ts, NULL);
+            } else
+                return (void*)1;
+        }
+        if ((i & 3) == 0) {
+            struct timespec ts = { 0, 100 * 1000 };
+            nanosleep(&ts, NULL);
+        }
+    }
+    return NULL;
+}
+
+typedef struct {
+    int accepted_fd;
+    size_t echoed;
+    int done;
+} tcp_echo_t;
+
+static void on_tcp_echo_recv(dyn_aio_t* a, int res, const uint8_t* buf, unsigned n, void* ud)
+{
+    tcp_echo_t* st = (tcp_echo_t*)ud;
+    if (res > 0) {
+        st->echoed += n;
+        (void)dyn_aio_send(a, st->accepted_fd, buf, n, 0, NULL, NULL);
+    } else {
+        st->done = 1;
+    }
+}
+
+static void on_tcp_accept(dyn_aio_t* a, int res, const uint8_t* buf, unsigned n, void* ud)
+{
+    tcp_echo_t* st = (tcp_echo_t*)ud;
+    (void)buf;
+    (void)n;
+    if (res >= 0) {
+        st->accepted_fd = res;
+        (void)dyn_aio_recv(a, res, 0, 1, on_tcp_echo_recv, st);
+    }
+}
+
+typedef struct {
+    int done;
+    int res;
+} disk_op_t;
+
+static void on_disk_op(dyn_aio_t* a, int res, const uint8_t* buf, unsigned n, void* ud)
+{
+    disk_op_t* op = (disk_op_t*)ud;
+    (void)a;
+    (void)buf;
+    (void)n;
+    op->res = res;
+    op->done = 1;
+}
+
+typedef struct {
+    int work_ran;
+    int done_ran;
+} cpu_op_t;
+
+static void cpu_work(void* arg)
+{
+    cpu_op_t* op = (cpu_op_t*)arg;
+    __atomic_fetch_add(&op->work_ran, 1, __ATOMIC_SEQ_CST);
+}
+
+static void cpu_done(void* arg)
+{
+    cpu_op_t* op = (cpu_op_t*)arg;
+    op->done_ran++;
+}
+
+static int drain_until_flag(dyn_aio_t* a, struct pollfd* pfd, const int* flag, int max_ms)
+{
+    double dl = now_ms() + max_ms;
+    while (!*flag) {
+        int rem = (int)(dl - now_ms());
+        int pr;
+        if (rem <= 0)
+            return 0;
+        pr = poll(pfd, 1, rem > 500 ? 500 : rem);
+        if (pr < 0 && errno == EINTR)
+            continue;
+        if (pr == 0)
+            continue;
+        dyn_aio_drain(a);
+    }
+    return 1;
+}
+
 static int kernel_takes_defer(void)
 {
     struct io_uring r;
@@ -338,11 +447,217 @@ int main(void)
         close(sfd);
     }
 
+    /* (9) Sticky-eventfd rearm stress: force evfd_sticky=1 so BOTH healthy and affected kernels
+     * prove the unregister/register rearm path loses zero wakeups across Unix sockets, concurrent
+     * writes during rearm, TCP accept+echo, UDP datagrams, timerfd ticks, async disk I/O, and CPU
+     * offload completions. */
+    {
+        uint8_t saved_sticky = a->evfd_sticky;
+        a->evfd_sticky = 1;
+        settle(a, want);
+
+        /* 9a. Repeated poll(backend_fd) + dyn_aio_drain on Unix multishot recv */
+        late_fd = sv[1];
+        for (i = 0; i < 16; i++) {
+            pthread_t th;
+            size_t before = got_bytes;
+            int pr;
+            want += 64;
+            __atomic_store_n(&late_written, 0, __ATOMIC_SEQ_CST);
+            CHECK(pthread_create(&th, NULL, late_writer, NULL) == 0, "sticky pthread_create");
+            for (;;) {
+                pr = poll(&pfd, 1, 2000);
+                if (pr != 1)
+                    break;
+                dyn_aio_drain(a);
+                if (got_bytes > before || __atomic_load_n(&late_written, __ATOMIC_SEQ_CST))
+                    break;
+            }
+            CHECK(pr == 1, "sticky unix round %d: backend fd woke (poll %d)", i, pr);
+            pthread_join(th, NULL);
+            CHECK(got_bytes == want, "sticky unix round %d: delivered %zu of 64 bytes", i, got_bytes - before);
+            settle(a, want);
+        }
+
+        /* 9b. Concurrent flood during evfd unregister/register rearm window */
+        {
+            pthread_t th;
+            flood_args_t fa = { sv[1], 200 };
+            size_t target = want + (size_t)fa.rounds * 64u;
+            double dl = now_ms() + 10000.0;
+            CHECK(pthread_create(&th, NULL, flood_writer, &fa) == 0, "flood pthread_create");
+            while (got_bytes < target && now_ms() < dl) {
+                int pr = poll(&pfd, 1, 1000);
+                CHECK(pr >= 0, "flood poll errno=%d", errno);
+                if (pr == 0)
+                    break;
+                dyn_aio_drain(a);
+            }
+            pthread_join(th, NULL);
+            want = target;
+            CHECK(got_bytes == want, "sticky concurrent flood delivered %zu of %zu bytes", got_bytes, want);
+            settle(a, want);
+        }
+
+        /* 9c. TCP listen + multishot accept + echo through poll(backend_fd) + dyn_aio_drain */
+        {
+            int lfd = dyn_aio_listen(a, "127.0.0.1", 0, 32), c;
+            struct sockaddr_in sa;
+            socklen_t sl = sizeof(sa);
+            tcp_echo_t st = { -1, 0, 0 };
+            CHECK(lfd >= 0, "sticky tcp listen");
+            if (lfd >= 0) {
+                getsockname(lfd, (struct sockaddr*)&sa, &sl);
+                CHECK(dyn_aio_accept(a, lfd, on_tcp_accept, &st) == 0, "sticky tcp accept");
+                dyn_aio_drain(a);
+                for (c = 0; c < 8; c++) {
+                    int cfd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+                    char msg[32], rbuf[32];
+                    size_t got = 0;
+                    st.accepted_fd = -1;
+                    st.echoed = 0;
+                    st.done = 0;
+                    memset(msg, 'A' + (c % 26), sizeof(msg));
+                    CHECK(cfd >= 0 && connect(cfd, (struct sockaddr*)&sa, sl) == 0, "sticky tcp connect %d", c);
+                    if (cfd >= 0) {
+                        CHECK(write(cfd, msg, sizeof(msg)) == (ssize_t)sizeof(msg), "sticky tcp write %d", c);
+                        {
+                            double dl = now_ms() + 5000.0;
+                            while (st.echoed < sizeof(msg) && now_ms() < dl) {
+                                int pr = poll(&pfd, 1, 500);
+                                if (pr > 0)
+                                    dyn_aio_drain(a);
+                            }
+                        }
+                        CHECK(st.echoed == sizeof(msg), "sticky tcp round %d echoed %zu of %zu", c, st.echoed, sizeof(msg));
+                        {
+                            struct pollfd cpfd = { cfd, POLLIN, 0 };
+                            while (got < sizeof(rbuf) && poll(&cpfd, 1, 2000) == 1) {
+                                ssize_t r = read(cfd, rbuf + got, sizeof(rbuf) - got);
+                                if (r <= 0)
+                                    break;
+                                got += (size_t)r;
+                            }
+                        }
+                        CHECK(got == sizeof(rbuf) && memcmp(rbuf, msg, sizeof(msg)) == 0, "sticky tcp echo payload %d", c);
+                        close(cfd);
+                        (void)drain_until_flag(a, &pfd, &st.done, 2000);
+                        if (st.accepted_fd >= 0)
+                            dyn_aio_close(a, st.accepted_fd);
+                    }
+                    dyn_aio_drain(a);
+                }
+                dyn_aio_close(a, lfd);
+                dyn_aio_drain(a);
+            }
+        }
+
+        /* 9d. UDP datagram bursts through poll(backend_fd) + dyn_aio_drain */
+        {
+            int rfd = dyn_aio_udp_bind(a, "127.0.0.1", 0), sfd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+            struct sockaddr_in to;
+            socklen_t tl = sizeof(to);
+            int k;
+            CHECK(rfd >= 0 && sfd >= 0, "sticky udp sockets");
+            if (rfd >= 0 && sfd >= 0) {
+                getsockname(rfd, (struct sockaddr*)&to, &tl);
+                dg_got = 0;
+                CHECK(dyn_aio_recvfrom(a, rfd, on_dgram, NULL) == 0, "sticky udp recvfrom");
+                dyn_aio_drain(a);
+                for (k = 0; k < 64; k++) {
+                    int before = dg_got;
+                    double dl = now_ms() + 2000.0;
+                    sendto(sfd, "udpok", 5, 0, (struct sockaddr*)&to, sizeof(to));
+                    while (dg_got == before && now_ms() < dl) {
+                        int pr = poll(&pfd, 1, 500);
+                        if (pr == 0)
+                            break;
+                        if (pr > 0)
+                            dyn_aio_drain(a);
+                    }
+                    CHECK(dg_got > before, "sticky udp dgram %d woke backend fd", k);
+                }
+                dyn_aio_close(a, rfd);
+                dyn_aio_drain(a);
+            }
+            if (sfd >= 0)
+                close(sfd);
+        }
+
+        /* 9e. Periodic timer ticks + disarm silence through poll(backend_fd) + dyn_aio_drain */
+        {
+            int wakes = 0, w;
+            CHECK(dyn_aio_set_timer(a, 60) == 0, "sticky set_timer(60)");
+            for (w = 0; w < 5; w++) {
+                int pr = poll(&pfd, 1, 300);
+                if (pr > 0) {
+                    wakes++;
+                    dyn_aio_drain(a);
+                }
+            }
+            CHECK(wakes >= 4, "sticky timer woke in %d of 5 windows (want >= 4)", wakes);
+            CHECK(dyn_aio_set_timer(a, 0) == 0, "sticky set_timer(0)");
+            dyn_aio_drain(a);
+            CHECK(poll(&pfd, 1, 200) == 0, "sticky timer silent after disarm");
+        }
+
+        /* 9f. Async disk open/write/fsync/read + CPU offload through poll(backend_fd) + dyn_aio_drain */
+        {
+            char path[128];
+            int round;
+            snprintf(path, sizeof(path), "/tmp/dyna_uring_sticky_%d.tmp", (int)getpid());
+            for (round = 0; round < 4; round++) {
+                disk_op_t op = { 0, -1 };
+                char wbuf[128], rbuf[128];
+                int dfd;
+                cpu_op_t cop = { 0, 0 };
+                memset(wbuf, '0' + round, sizeof(wbuf));
+                memset(rbuf, 0, sizeof(rbuf));
+
+                CHECK(dyn_aio_open(a, path, O_CREAT | O_RDWR | O_TRUNC | O_CLOEXEC, 0600, on_disk_op, &op) == 0,
+                    "sticky disk open %d", round);
+                dyn_aio_drain(a);
+                CHECK(drain_until_flag(a, &pfd, &op.done, 3000) && op.res >= 0, "sticky disk open done %d (res=%d)", round, op.res);
+                dfd = op.res;
+                if (dfd >= 0) {
+                    op.done = 0;
+                    op.res = -1;
+                    CHECK(dyn_aio_write(a, dfd, wbuf, sizeof(wbuf), 0, on_disk_op, &op) == 0, "sticky disk write %d", round);
+                    dyn_aio_drain(a);
+                    CHECK(drain_until_flag(a, &pfd, &op.done, 3000) && op.res == (int)sizeof(wbuf), "sticky disk write done %d", round);
+
+                    op.done = 0;
+                    op.res = -1;
+                    CHECK(dyn_aio_fsync(a, dfd, 1, on_disk_op, &op) == 0, "sticky disk fsync %d", round);
+                    dyn_aio_drain(a);
+                    CHECK(drain_until_flag(a, &pfd, &op.done, 3000) && op.res == 0, "sticky disk fsync done %d", round);
+
+                    op.done = 0;
+                    op.res = -1;
+                    CHECK(dyn_aio_read(a, dfd, rbuf, sizeof(rbuf), 0, on_disk_op, &op) == 0, "sticky disk read %d", round);
+                    dyn_aio_drain(a);
+                    CHECK(drain_until_flag(a, &pfd, &op.done, 3000) && op.res == (int)sizeof(rbuf) && memcmp(rbuf, wbuf, sizeof(wbuf)) == 0,
+                        "sticky disk read payload %d", round);
+                    close(dfd);
+                }
+
+                CHECK(dyn_aio_offload_cpu(a, cpu_work, cpu_done, &cop) == 0, "sticky cpu offload %d", round);
+                dyn_aio_drain(a);
+                CHECK(drain_until_flag(a, &pfd, &cop.done_ran, 3000) && __atomic_load_n(&cop.work_ran, __ATOMIC_SEQ_CST) == 1,
+                    "sticky cpu offload done %d", round);
+            }
+            unlink(path);
+        }
+
+        a->evfd_sticky = saved_sticky;
+    }
+
     dyn_aio_close(a, sv[0]);
     close(sv[1]);
     dyn_aio_free(a);
     if (fails == 0)
-        printf("test_aio_uring_taskrun: all tests passed (%d recv completions, defer=%d)\n", got_calls, defer);
+        printf("test_aio_uring_taskrun: all tests passed (%d recv completions, defer=%d, evfd_sticky=%d)\n",
+            got_calls, defer, uaio_evfd_sticky_state == 2);
     else
         printf("test_aio_uring_taskrun: %d FAILED\n", fails);
     return fails != 0;

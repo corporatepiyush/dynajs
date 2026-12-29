@@ -362,7 +362,10 @@ static void* wrt_loop_main(void* arg)
             pthread_cond_broadcast(&g_loop.sync_cv);
         }
 
-        (void)dyn_aio_run_us(aio, 0);
+        if (pfds[0].revents & POLLIN)
+            dyn_aio_drain(aio);
+        else
+            (void)dyn_aio_run_us(aio, 0);
 
         uint64_t now = wrt_now_us();
         earliest = UINT64_MAX;

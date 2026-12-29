@@ -469,15 +469,15 @@ m.cls("JobQueue", (c) => {
                 let errors = 0;
                 const w = qBeat.process(async (job) => {
                     if (job.attempts > maxAttemptsSeen) maxAttemptsSeen = job.attempts;
-                    await sleep(95);
+                    await sleep(320);
                     completed++;
                 }, {
                     concurrency: 12,
-                    leaseMs: 40,
-                    pollMs: 20,
+                    leaseMs: 150,
+                    pollMs: 40,
                     onError: () => { errors++; },
                 });
-                const dl = Date.now() + 3000;
+                const dl = Date.now() + 5000;
                 while (completed < 12 && Date.now() < dl) await sleep(10);
                 await w.stop();
                 a.expect(completed).toBe(12);

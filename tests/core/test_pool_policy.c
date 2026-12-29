@@ -172,19 +172,23 @@ static void case_elastic_cap_retire(void)
     dyn_pool_t* p = dyn_pool_new(4, 64);
     dyn_pool_chan_t* ch = dyn_pool_chan_new(p);
     dyn_pool_stats_t st;
-    int i, n = 4 + (int)POOL_ELASTIC_MAX + 6, e;
+    int base = 4, i, n, e;
     CHECK(p && ch, "pool + chan (elastic)");
     if (!p || !ch)
         return;
+    dyn_pool_stats(p, &st);
+    if (st.threads > 1u && (int)(st.threads - 1u) < base)
+        base = (int)(st.threads - 1u);
+    n = base + (int)POOL_ELASTIC_MAX + 6;
     reset();
     for (i = 0; i < n; i++)
         CHECK(dyn_pool_submit(ch, w_hold, d_count, NULL) == 0, "blocking job %d admitted", i);
-    e = wait_entered(4 + (int)POOL_ELASTIC_MAX, 5000);
-    CHECK(e == 4 + (int)POOL_ELASTIC_MAX, "%d blocking jobs ran at once on 4 threads; expected 4 + %u elastic",
-        e, POOL_ELASTIC_MAX);
+    e = wait_entered(base + (int)POOL_ELASTIC_MAX, 5000);
+    CHECK(e == base + (int)POOL_ELASTIC_MAX, "%d blocking jobs ran at once on %d threads; expected %d + %u elastic",
+        e, base, base, POOL_ELASTIC_MAX);
     usleep(100000);
-    CHECK(atomic_load(&g_entered) == 4 + (int)POOL_ELASTIC_MAX, "the elastic cap holds: %d entered, cap %u",
-        atomic_load(&g_entered), 4 + POOL_ELASTIC_MAX);
+    CHECK(atomic_load(&g_entered) == base + (int)POOL_ELASTIC_MAX, "the elastic cap holds: %d entered, cap %u",
+        atomic_load(&g_entered), (unsigned)base + POOL_ELASTIC_MAX);
     dyn_pool_stats(p, &st);
     CHECK(st.blocking_live == POOL_ELASTIC_MAX && st.blocking_peak == POOL_ELASTIC_MAX,
         "blocking live %u peak %u, expected %u", st.blocking_live, st.blocking_peak, POOL_ELASTIC_MAX);
