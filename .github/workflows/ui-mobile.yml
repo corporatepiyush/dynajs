@@ -1,0 +1,232 @@
+name: UI, Wayland, Android & iOS
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'src/core/dyn-ui*'
+      - 'src/dyna-ui*'
+      - 'src/dyna-io.c'
+      - 'src/dyna-compile.c'
+      - 'src/modules/ui/**'
+      - 'src/modules/sdl/**'
+      - 'src/modules/raylib/**'
+      - 'tests/ui/**'
+      - 'tests/sdl/**'
+      - 'tests/raylib/**'
+      - 'tools/android/**'
+      - 'tools/ios/**'
+      - 'tools/check-dep-pins.sh'
+      - 'build.sh'
+      - 'install.sh'
+      - '.github/workflows/ui-mobile.yml'
+  pull_request:
+    paths:
+      - 'src/core/dyn-ui*'
+      - 'src/dyna-ui*'
+      - 'src/dyna-io.c'
+      - 'src/dyna-compile.c'
+      - 'src/modules/ui/**'
+      - 'src/modules/sdl/**'
+      - 'src/modules/raylib/**'
+      - 'tests/ui/**'
+      - 'tests/sdl/**'
+      - 'tests/raylib/**'
+      - 'tools/android/**'
+      - 'tools/ios/**'
+      - 'tools/check-dep-pins.sh'
+      - 'build.sh'
+      - 'install.sh'
+      - '.github/workflows/ui-mobile.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ui-mobile-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-wayland-ui:
+    name: Linux Wayland (dyna:ui + SDL3 + raylib)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: build
+
+      - name: Install Wayland compositor (Sway), Mesa, and build deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            sway wayland-protocols libwayland-dev libxkbcommon-dev \
+            libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri libegl-mesa0 libgles2 libglx-mesa0 \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            cmake ninja-build
+
+      - name: Install SDL3 3.4.22 (Homebrew) and build Wayland+X11 raylib 6.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          BREW_BIN="$(command -v brew || echo /home/linuxbrew/.linuxbrew/bin/brew)"
+          eval "$("$BREW_BIN" shellenv)"
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 brew install --quiet sdl3
+
+          RL_DIR=/tmp/raylib-6.2-wayland
+          RL_PREFIX="$HOME/.local/raylib-wayland"
+          rm -rf "$RL_DIR" "$RL_PREFIX"
+          git clone --quiet --depth 1 --branch 6.2 https://github.com/raysan5/raylib.git "$RL_DIR/src"
+          [ "$(git -C "$RL_DIR/src" rev-parse HEAD)" = "02566453880e06bec97f5b8160fa6fe1e98397ca" ]
+          cmake -S "$RL_DIR/src" -B "$RL_DIR/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_EXAMPLES=OFF \
+            -DGLFW_BUILD_WAYLAND=ON -DGLFW_BUILD_X11=ON \
+            -DCMAKE_INSTALL_PREFIX="$RL_PREFIX" -DCMAKE_INSTALL_LIBDIR=lib
+          cmake --build "$RL_DIR/build" -j "$(nproc)"
+          cmake --install "$RL_DIR/build"
+          strings "$RL_PREFIX/lib/libraylib.so" | grep -q "Wayland: "
+          echo "PKG_CONFIG_PATH=$RL_PREFIX/lib/pkgconfig:$(brew --prefix sdl3)/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+          echo "$(dirname "$BREW_BIN")" >> "$GITHUB_PATH"
+
+      - name: Build DynaJS (UI=1 SDL3=1 RAYLIB=1) and verify RPATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./tools/fetch-ui-deps.sh
+          rm -rf .agent-work
+          UI=1 SDL3=1 RAYLIB=1 WERROR=0 ./build.sh release
+          readelf -d ./dynajs | grep -E "NEEDED|RPATH|RUNPATH"
+          env -u LD_LIBRARY_PATH ldd ./dynajs | grep -E "libSDL3|libraylib"
+          env -u LD_LIBRARY_PATH ./dynajs -e 'await Promise.all([import("dyna:ui"), import("dyna:sdl"), import("dyna:raylib")])'
+
+      - name: Run test-ui-core and all ui/sdl/raylib suites under pure Wayland (xwayland disabled)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .agent-work
+          tests/ctest/run.sh test-ui-core
+
+          mkdir -p /tmp/xdg "$HOME/.config/sway"
+          chmod 700 /tmp/xdg
+          cat > "$HOME/.config/sway/config" <<'CONF'
+          xwayland disable
+          output HEADLESS-1 resolution 1280x720 scale 1
+          CONF
+          export XDG_RUNTIME_DIR=/tmp/xdg
+          export LIBGL_ALWAYS_SOFTWARE=1 WLR_RENDERER_ALLOW_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+          WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman sway -c "$HOME/.config/sway/config" >/tmp/sway.log 2>&1 &
+          SPID=$!
+          trap 'kill "$SPID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 50); do [ -S /tmp/xdg/wayland-1 ] && break; sleep 0.1; done
+          [ -S /tmp/xdg/wayland-1 ] || { cat /tmp/sway.log; exit 1; }
+
+          export WAYLAND_DISPLAY=wayland-1
+          unset DISPLAY LD_LIBRARY_PATH
+          export SDL_AUDIODRIVER=dummy
+
+          for t in tests/ui/test_*.js; do
+            echo "=== $t ==="
+            flags=""; grep -q '^// flags:.*--test-hooks' "$t" && flags="--test-hooks"
+            ./dynajs $flags "$t"
+          done
+          for t in tests/raylib/test_*.js; do
+            echo "=== $t ==="
+            ./dynajs "$t"
+          done
+          for t in tests/sdl/test_sdl_controls.js tests/sdl/test_sdl_events.js tests/sdl/test_sdl_inputs.js tests/sdl/test_sdl_media.js; do
+            echo "=== (wayland) $t ==="
+            flags=""; grep -q '^// flags:.*--test-hooks' "$t" && flags="--test-hooks"
+            SDL_VIDEODRIVER=wayland ./dynajs $flags "$t"
+          done
+          echo "=== tests/sdl/test_sdl.js ==="
+          ./dynajs --test-hooks tests/sdl/test_sdl.js
+
+  android-apk:
+    name: Android APK (arm64-v8a, dyna:ui + SDL3 + raylib)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: build
+
+      - name: Setup Android SDK/NDK, SDL3, raylib, and host build
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends cmake ninja-build openjdk-17-jdk-headless
+          BREW_BIN="$(command -v brew || echo /home/linuxbrew/.linuxbrew/bin/brew)"
+          eval "$("$BREW_BIN" shellenv)"
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 brew install --quiet sdl3 raylib
+          echo "$(dirname "$BREW_BIN")" >> "$GITHUB_PATH"
+
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK" ]; then
+            SDK="$HOME/android-sdk"
+            mkdir -p "$SDK/cmdline-tools"
+            curl -fsSL -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q /tmp/cmdline-tools.zip -d "$SDK/cmdline-tools"
+            mv "$SDK/cmdline-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          fi
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$SM" ] || SM="$(command -v sdkmanager)"
+          yes | "$SM" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
+          NDK_PKG="$("$SM" --sdk_root="$SDK" --list 2>/dev/null | awk '/ndk;[0-9]+\./ {print $1}' | grep -v rc | sort -V | tail -1)"
+          yes | "$SM" --sdk_root="$SDK" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "$NDK_PKG" >/dev/null
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+
+          ./tools/fetch-ui-deps.sh
+          rm -rf .agent-work
+          UI=1 SDL3=1 RAYLIB=1 WERROR=0 ./build.sh release
+
+      - name: Build and verify signed Android arm64-v8a APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./dynajs tools/android/smoke.js selftest
+          tools/android/build-apk.sh build tools/android/demo.js
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs .obj-android/dynajs.apk
+          readelf -h .obj-android/apk/lib/arm64-v8a/libmain.so | grep -q "AArch64"
+          nm -D .obj-android/apk/lib/arm64-v8a/libmain.so | grep -q "Java_org_dynajs_app_DynaActivity_nativeKeyboardInset"
+          nm -D .obj-android/apk/lib/arm64-v8a/libmain.so | grep -q "SDL_main"
+          for mod in dyna:ui dyna:sdl dyna:raylib; do
+            strings .obj-android/apk/lib/arm64-v8a/libmain.so | grep -qx "$mod"
+          done
+
+  ios-simulator:
+    name: iOS Simulator (arm64, dyna:ui + SDL3 + raylib)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: build
+
+      - name: Install SDL3, raylib, cmake, ninja and build host binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 brew install --quiet sdl3 raylib cmake ninja
+          ./tools/fetch-ui-deps.sh
+          rm -rf .agent-work
+          UI=1 SDL3=1 RAYLIB=1 WERROR=1 ./build.sh release
+
+      - name: Build and smoke-test iOS Simulator app (dyna:ui + SDL3 + raylib)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./dynajs tools/ios/smoke.js selftest
+          tools/ios/build-ios.sh build tools/android/demo.js
+          file .obj-ios/DynaJS.app/DynaJS | grep -q "arm64"
+          for mod in dyna:ui dyna:sdl dyna:raylib; do
+            strings .obj-ios/DynaJS.app/DynaJS | grep -qx "$mod"
+          done
+          tools/ios/build-ios.sh smoke

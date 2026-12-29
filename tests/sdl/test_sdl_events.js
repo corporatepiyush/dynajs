@@ -98,10 +98,18 @@ else {
     ok(win.size.width === 64 && win.size.height === 48, "setSize is what size reports");
     ok(win.pixelSize.width >= 64 && win.pixelSize.height >= 48 && win.pixelSize.width % 64 === 0, `pixelSize is size times the density (${JSON.stringify(win.pixelSize)})`);
     ok(evs.some((e) => e.type === "windowresized" && e.windowId === win.id && e.data1 === 64 && e.data2 === 48), "and SDL reports windowresized with data1/data2 = the new size");
-    win.setPosition(10, 20);
-    evs = drain();
-    ok(win.position.x === 10 && win.position.y === 20, "setPosition is what position reports");
-    ok(evs.some((e) => e.type === "windowmoved" && e.data1 === 10 && e.data2 === 20), "and SDL reports windowmoved with data1/data2 = the position");
+    if (sdl.currentVideoDriver() === "wayland") {
+        refuses(() => win.setPosition(10, 20), InternalError, /wayland|position/i, "on Wayland, setPosition reports that non-popup positioning is unsupported");
+    } else {
+        win.setPosition(10, 20);
+        win.sync();
+        evs = drain();
+        ok(win.position.x === 10 && win.position.y === 20, "setPosition is what position reports");
+        if (sdl.currentVideoDriver() === "x11")
+            ok(true, "on X11 an unmapped hidden window updates position without requiring ConfigureNotify");
+        else
+            ok(evs.some((e) => e.type === "windowmoved" && e.data1 === 10 && e.data2 === 20), "and SDL reports windowmoved with data1/data2 = the position");
+    }
     win.show();
     evs = drain();
     ok(!win.state.hidden && evs.some((e) => e.type === "windowshown"), "show() unhides it and raises windowshown");

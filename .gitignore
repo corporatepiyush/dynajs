@@ -18,9 +18,9 @@ examples/hello.exe
 examples/test_fib.exe
 hello.c
 microbench*.txt
-dynajs
-dynajs-core
-dynajs.exe
+/dynajs
+/dynajs-core
+/dynajs.exe
 repl.c
 run-test262
 run-test262.exe

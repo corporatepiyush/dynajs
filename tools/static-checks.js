@@ -64,6 +64,7 @@ const CHECKS = [
     { name: "readme-examples", run: cmd(["./dynajs", "tools/check-readme-examples.js", "README.md"]) },
     { name: "readme-examples-selftest", run: cmd(["./dynajs", "tools/check-readme-examples.js", "selftest"]) },
     { name: "android-smoke-selftest", run: cmd(["./dynajs", "tools/android/smoke.js", "selftest"]) },
+    { name: "ios-smoke-selftest", run: cmd(["./dynajs", "tools/ios/smoke.js", "selftest"]) },
     { name: "core-purity", run: cmd(["bash", "tools/core-purity.sh"]) },
     { name: "ds-binding-purity", run: cmd(["./dynajs", "tools/js/check-ds-binding-purity.js", "."]) },
     { name: "harden", run: async () => { const g = await sh(["./dynajs", "tools/harden.js", "groups"]); if (g.code !== 0) return ok(false, g.all); return cmd(["./dynajs", "tools/harden.js", "check", ...g.out.split("\n").filter(Boolean).map((l) => l.split("\t")[0])])(); } },

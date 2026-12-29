@@ -61,6 +61,8 @@ else if (win) {
     ok(win.scaleDPI.x > 0 && win.scaleDPI.y > 0, `scaleDPI is positive (${JSON.stringify(win.scaleDPI)})`);
     ok(win.renderSize.width >= win.size.width && win.renderSize.height >= win.size.height, "renderSize is at least size");
     win.setSize(80, 50);
+    if (win.renderSize.width !== 80 && sys.getEnv("DISPLAY") && !sys.getEnv("WAYLAND_DISPLAY"))
+        win.frame(() => {});
     ok(win.size.width === 80 && win.size.height === 50, `setSize is what size reports (${JSON.stringify(win.size)})`);
     ok(win.renderSize.width % 80 === 0 && win.renderSize.width / 80 === win.renderSize.height / 50, `and renderSize follows it at one density (${JSON.stringify(win.renderSize)})`);
     win.setSize(120, 70);
@@ -72,7 +74,9 @@ else if (win) {
     const p1 = win.position;
     win.setPosition(70, 140);
     const p2 = win.position;
-    ok(p1.x === 30 && p2.x === 70 && p2.y === p1.y, `setPosition moves the window to x and keeps y (the OS may clamp y below its menu bar) (${JSON.stringify([p1, p2])})`);
+    const onWayland = !!sys.getEnv("WAYLAND_DISPLAY") && p1.x === 0 && p1.y === 0 && p2.x === 0 && p2.y === 0;
+    if (onWayland) print("  skip  setPosition check (Wayland compositors do not expose global window coordinates)");
+    else ok(p1.x === 30 && p2.x === 70 && p2.y === p1.y, `setPosition moves the window to x and keeps y (the OS may clamp y below its menu bar) (${JSON.stringify([p1, p2])})`);
     // minimize/restore/focus/borderless/topmost/passthrough make the OS show even a hidden window (it flashes on
     // the developer's screen during every gate), so they run only with DYNAJS_UI_VISIBLE=1.
     if (sys.getEnv("DYNAJS_UI_VISIBLE") === "1") {

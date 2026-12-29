@@ -36,7 +36,27 @@ DEP_RAYLIB_MIN=6.2
 BREWPC=""
 pc(){ PKG_CONFIG_PATH="${PKG_CONFIG_PATH:-}:$BREWPC" pkg-config "${@:2}"; }
 need(){ pc "$1" --atleast-version="$3" "$2" || { echo "build: needs $2 >= $3 via pkg-config (brew install ${1%@*})"; exit 1; }; }
-opt(){ DEFS="$DEFS $2 $(pc "$1" --cflags "${@:3}" | sed 's/-I/-isystem /g')"; LIBS="$LIBS $(pc "$1" --libs "${@:3}")"; }
+RPATHS_USER=""
+RPATHS_BREW=""
+opt(){
+  local l d p
+  DEFS="$DEFS $2 $(pc "$1" --cflags "${@:3}" | sed 's/-I/-isystem /g')"
+  l=$(pc "$1" --libs "${@:3}")
+  LIBS="$LIBS $l"
+  if [ "$OS" = Linux ]; then
+    for d in $l; do
+      case $d in
+        -L/lib|-L/lib/*|-L/lib64|-L/lib64/*|-L/usr/lib|-L/usr/lib/*|-L/usr/lib64|-L/usr/lib64/*) ;;
+        -L/*)
+          p=${d#-L}
+          case $p in
+            */.brew/*|*/linuxbrew/*) case " $RPATHS_BREW " in *" -Wl,-rpath,$p "*) ;; *) RPATHS_BREW="$RPATHS_BREW -Wl,-rpath,$p" ;; esac ;;
+            *) case " $RPATHS_USER " in *" -Wl,-rpath,$p "*) ;; *) RPATHS_USER="$RPATHS_USER -Wl,-rpath,$p" ;; esac ;;
+          esac ;;
+      esac
+    done
+  fi
+}
 
 flags(){
   local probes p t fl= lf=
@@ -93,7 +113,7 @@ flags(){
   [ "${RAYLIB:-0}" = 1 ] && { need raylib raylib "$DEP_RAYLIB_MIN"; opt raylib -DCONFIG_RAYLIB raylib; }
   [ "${UI:-0}" = 1 ] && { tools/fetch-ui-deps.sh --check >/dev/null || { echo "build: UI=1 needs third_party/ui: tools/fetch-ui-deps.sh"; exit 1; }; DEFS="$DEFS -DCONFIG_UI -isystem third_party/ui/stb -isystem third_party/ui/fonts"; }
   CF="-g -std=gnu17 -fwrapv -ffp-contract=off -O2 $WARN $fl $DEFS -I. -Isrc ${EXTRA_CFLAGS:-}"
-  LDF="-g -rdynamic $lf"
+  LDF="-g -rdynamic $lf$RPATHS_USER$RPATHS_BREW"
   [ -z "${EXTRA_LDFLAGS:-}" ] || LDF="$LDF $EXTRA_LDFLAGS"
 }
 

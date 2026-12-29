@@ -28,7 +28,10 @@
 #include <sys/syscall.h>
 #endif
 #if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if !TARGET_OS_IPHONE
 #include <libproc.h>
+#endif
 #endif
 
 #define DYN_IO_MMAP_MIN (64u * 1024u)

@@ -271,7 +271,28 @@ JSValue rl_img_draw_text(JSContext* ctx, JSValueConst this_val, int argc, JSValu
         return JS_EXCEPTION;
     if (rl_text_arg(ctx, argv[0], "Image#drawText", &s))
         return JS_EXCEPTION;
-    ImageDrawText(im, s, x, y, size, c);
+    {
+        Font font = GetFontDefault();
+        int base = font.baseSize > 0 ? font.baseSize : 10;
+        if (size < base) {
+            Image txt = ImageTextEx(font, s, (float)base, (float)base / 10.0f, c);
+            if (txt.data && txt.width > 0 && txt.height > 0) {
+                float scale = (float)size / (float)base;
+                int nw = (int)roundf((float)txt.width * scale);
+                int nh = (int)roundf((float)txt.height * scale);
+                if (nw < 1)
+                    nw = 1;
+                if (nh < 1)
+                    nh = 1;
+                ImageResizeNN(&txt, nw, nh);
+                ImageDrawImage(im, txt, x, y, WHITE);
+            }
+            if (txt.data)
+                UnloadImage(txt);
+        } else {
+            ImageDrawText(im, s, x, y, size, c);
+        }
+    }
     JS_FreeCString(ctx, s);
     return JS_UNDEFINED;
 }

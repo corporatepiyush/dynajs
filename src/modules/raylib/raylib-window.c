@@ -112,7 +112,7 @@ JSValue rl_window_ctor(JSContext* ctx, JSValueConst new_target, int argc, JSValu
         JS_FreeCString(ctx, title);
         return JS_ThrowTypeError(ctx, "dyna:raylib: a window title must be well-formed text (it holds a lone surrogate)");
     }
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__linux__)
     flags |= FLAG_WINDOW_HIGHDPI;
 #endif
     SetConfigFlags(flags);

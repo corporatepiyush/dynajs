@@ -7,8 +7,15 @@
 #include <raylib.h>
 #include <rlgl.h>
 #include <string.h>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 
 #include "dyna-ui-backend.h"
+
+#if defined(__ANDROID__) || (defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
+#define DYN_RLB_TOUCH 1
+#endif
 
 #define RLB_MAX_IMAGES 4096
 #define RLB_CHUNK 3072
@@ -73,7 +80,7 @@ static void rlb_input(rlb* b)
     char u8[8];
     memset(&p, 0, sizeof(p));
     p.time = GetTime();
-#ifdef __ANDROID__
+#ifdef DYN_RLB_TOUCH
     if (GetTouchPointCount() > 0) {
         Vector2 t = GetTouchPosition(0);
         p.x = t.x * b->density;
@@ -172,7 +179,7 @@ static int rlb_begin(void* be, JSContext* ctx, JSValueConst target, dyn_ui_t* ui
     dpi = GetWindowScaleDPI();
     view->scale = dpi.x > 0 ? dpi.x : b->density;
     memset(view->insets, 0, sizeof(view->insets));
-#ifdef __ANDROID__
+#ifdef DYN_RLB_TOUCH
     view->touch = 1;
 #else
     view->touch = 0;

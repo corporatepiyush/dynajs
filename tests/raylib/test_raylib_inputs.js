@@ -11,7 +11,7 @@ await inputSweep("test_raylib_inputs", "raylib", async () => {
     rl.setLogLevel("none");
     try { new rl.Window(32, 32, "sigfuzz", { hidden: true }).close(); } catch (e) { return "no display to open a window on"; }
     try { rl.initAudio(); } catch (e) {
-        for (const c of ["Sound", "Music", "AudioStream", "loadSound", "loadMusic", "setMasterVolume"]) SKIP["raylib." + c] = "no audio device on this host";
+        for (const c of ["initAudio", "Sound", "Music", "AudioStream", "AudioStream#new", "loadSound", "loadMusic", "setMasterVolume"]) SKIP["raylib." + c] = "no audio device on this host";
     }
     return null;
 });

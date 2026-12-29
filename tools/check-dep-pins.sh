@@ -42,6 +42,9 @@ d_tar=$(val docker/build-sqlite.sh SQLITE_TARBALL)
 d_sha=$(val docker/build-sqlite.sh SQLITE_SHA256)
 
 a_sdl=$(val tools/android/build-apk.sh SDL_VER)
+a_ray=$(val tools/android/build-apk.sh RAYLIB_VER)
+ios_sdl=$(val tools/ios/build-ios.sh SDL_VER)
+ios_ray=$(val tools/ios/build-ios.sh RAYLIB_VER)
 
 same "SQLite minimum" "$b_sqlite" "$i_sqlite" build.sh install.sh
 same "SQLite release" "$b_sqlite" "$d_sqlite" build.sh docker/build-sqlite.sh
@@ -52,8 +55,11 @@ same "OpenSSL release series" "$b_ossl" "${i_osslv%.*}" build.sh "install.sh OPE
 same "SDL3 minimum" "$b_sdl" "$i_sdl" build.sh install.sh
 same "SDL3 source tag" "release-$b_sdl" "$i_sdltag" build.sh install.sh
 same "SDL3 Android pin" "$b_sdl" "$a_sdl" build.sh tools/android/build-apk.sh
+same "SDL3 iOS pin" "$b_sdl" "$ios_sdl" build.sh tools/ios/build-ios.sh
 same "raylib minimum" "$b_ray" "$i_ray" build.sh install.sh
 same "raylib source tag" "$b_ray" "$i_raytag" build.sh install.sh
+same "raylib Android pin" "$b_ray" "$a_ray" build.sh tools/android/build-apk.sh
+same "raylib iOS pin" "$b_ray" "$ios_ray" build.sh tools/ios/build-ios.sh
 
 v=$(printf '%s' "$b_sqlite" | awk -F. '{ printf "%d%02d%02d00", $1, $2, $3 }')
 same "SQLite tarball names the release" "sqlite-autoconf-$v.tar.gz" "$i_tar" "build.sh (derived)" install.sh
