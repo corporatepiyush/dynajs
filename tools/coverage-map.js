@@ -97,8 +97,12 @@ function llvmTool(name, cc) {
         const dir = must("/bin/bash", ["-c", "cd \"$(dirname \"$(readlink -f " + q(c) + ")\")\" && pwd"]).trim();
         if (exists(dir + "/" + name)) return dir + "/" + name;
     }
-    const x = run("/usr/bin/xcrun", ["-f", name]);
-    if (x.code === 0 && x.out.trim()) return x.out.trim();
+    const w = sys.which(name);
+    if (w) return w;
+    if (exists("/usr/bin/xcrun")) {
+        const x = run("/usr/bin/xcrun", ["-f", name]);
+        if (x.code === 0 && x.out.trim()) return x.out.trim();
+    }
     die(name + " not found next to " + (cc || "clang") + " or via xcrun: the profile tools must come from the compiler's own toolchain");
 }
 

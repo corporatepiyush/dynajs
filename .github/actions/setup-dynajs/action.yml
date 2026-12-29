@@ -176,9 +176,9 @@ runs:
       uses: actions/cache@v6
       with:
         path: ~/Library/Caches/Homebrew
-        key: macos-brew-cache-v1-${{ inputs.mode }}-${{ hashFiles('build.sh', 'install.sh') }}
+        key: macos15-brew-cache-v1-${{ inputs.mode }}-${{ hashFiles('build.sh', 'install.sh') }}
         restore-keys: |
-          macos-brew-cache-v1-
+          macos15-brew-cache-v1-
 
     - name: Install macOS Homebrew packages & Python oracle
       if: runner.os == 'macOS'

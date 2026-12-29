@@ -105,7 +105,7 @@ RUN clang --version | head -1 && gcc --version | head -1 && su - linuxbrew -c '/
 # auto-disable and a run silently tests a SMALLER engine than ships).
 # Alpine 3.22: the first release on the OpenSSL 3.5 LTS line (3.21 has 3.3, which build.sh refuses).
 FROM alpine:3.22 AS deps-musl
-RUN apk add --no-cache gcc clang lld make musl-dev linux-headers compiler-rt bash zip unzip lz4 python3 time openssh-keygen \
+RUN apk add --no-cache gcc clang llvm lld make musl-dev linux-headers compiler-rt bash zip unzip lz4 python3 time openssh-keygen \
       openssl openssl-dev zstd-dev brotli-dev git curl pkgconf perl-utils coreutils
 COPY docker/build-sqlite.sh /tmp/build-sqlite.sh
 RUN CC=clang WORK=/tmp/sqlite sh /tmp/build-sqlite.sh /usr/local && rm -rf /tmp/sqlite /tmp/build-sqlite.sh

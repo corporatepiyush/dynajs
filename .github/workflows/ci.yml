@@ -141,6 +141,7 @@ jobs:
             .obj/release/objs.list
             .obj/release/.sig
             .obj-san/dynajs
+            .obj-san/rules.mk
 
       - name: Cache release object files for downstream jobs
         uses: actions/cache/save@v6
@@ -591,7 +592,7 @@ jobs:
   # ---------------------------------------------------------------------------
   build-macos:
     name: Build & Hardening (macos)
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -637,6 +638,7 @@ jobs:
             .obj/release/objs.list
             .obj/release/.sig
             .obj-san/dynajs
+            .obj-san/rules.mk
 
       - name: Cache release object files for downstream jobs
         uses: actions/cache/save@v6
@@ -656,7 +658,7 @@ jobs:
   gcc-macos:
     name: GCC Latest Build & Black-Box Gate (macos)
     needs: [test-data]
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -691,7 +693,7 @@ jobs:
     name: Static Gates & Analyzers (macos)
     needs: [build-macos, c-tests-macos, test-data]
     if: ${{ !cancelled() && needs.build-macos.result == 'success' && needs.test-data.result == 'success' }}
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -808,7 +810,7 @@ jobs:
     name: JS Suites (macos, shard ${{ matrix.shard }}/2)
     needs: [build-macos, gcc-macos, test-data]
     if: ${{ !cancelled() && needs.build-macos.result == 'success' && needs.test-data.result == 'success' }}
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -853,7 +855,7 @@ jobs:
     name: C Unit & TSan Suites (macos, shard ${{ matrix.shard }}/2)
     needs: [build-macos, js-tests-macos, test-data]
     if: ${{ !cancelled() && needs.build-macos.result == 'success' && needs.test-data.result == 'success' }}
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -922,7 +924,7 @@ jobs:
     name: ASan+UBSan & OOM/Interrupt Probes (macos)
     needs: [build-macos, static-and-analyzers-macos, test-data]
     if: ${{ !cancelled() && needs.build-macos.result == 'success' && needs.test-data.result == 'success' }}
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
