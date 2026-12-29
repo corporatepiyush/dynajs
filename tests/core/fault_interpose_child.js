@@ -5,6 +5,7 @@ import { arm, disarm } from "../lib/faultalloc.js";
 
 const n = +(scriptArgs[1] || 3);
 const out = [];
+if (/darwin/i.test(String(sys.platform()))) sys.unsetEnv("DYLD_INSERT_LIBRARIES");
 if (scriptArgs[2] !== "noarm") arm();
 for (let i = 0; i < n; i++) {
     try { out.push(sys.exec("true", []).code); } catch (e) { out.push("E:" + String(e && e.message).slice(0, 40)); }

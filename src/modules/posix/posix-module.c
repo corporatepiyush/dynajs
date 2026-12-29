@@ -581,7 +581,7 @@ static JSValue posix_read_write(JSContext* ctx, JSValueConst this_val, int argc,
     return JS_NewInt64(ctx, r);
 }
 
-static JSValue posix_close(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)
+static JSValue posix_close_js(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)
 {
     int fd, r;
     (void)this_val;
@@ -872,7 +872,7 @@ static const JSCFunctionListEntry posix_funcs[] = {
     JS_CFUNC_DEF("open", 3, posix_open),
     JS_CFUNC_MAGIC_DEF("read", 5, posix_read_write, 0),
     JS_CFUNC_MAGIC_DEF("write", 5, posix_read_write, 1),
-    JS_CFUNC_DEF("close", 1, posix_close),
+    JS_CFUNC_DEF("close", 1, posix_close_js),
     JS_CFUNC_DEF("seek", 3, posix_seek),
     JS_CFUNC_DEF("dup", 1, posix_dup),
     JS_CFUNC_DEF("dup2", 2, posix_dup2),

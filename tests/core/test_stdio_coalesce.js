@@ -96,7 +96,7 @@ t.test("EPIPE: close() reports the buffered write's error", async (a) => {
 t.test("EPIPE that no write reported: printed at exit, exit status 1", async (a) => {
     const r = await run(sh("\"$0\" \"$1\" epipe-exit | head -c 6 > /dev/null; exit 0"));
     a.eq(r.err, "TypeError: stdout: write failed: Broken pipe\n");
-    const s = await run(sh("set -o pipefail 2>/dev/null; \"$0\" \"$1\" epipe-exit | head -c 6 > /dev/null; echo rc=$? >&2"));
+    const s = await run(new Spawn("/bin/bash", ["-c", "set -o pipefail; \"$0\" \"$1\" epipe-exit | head -c 6 > /dev/null; echo rc=$? >&2", BIN, exe]));
     a.match(s.err, /rc=1\n$/);
 }, T);
 

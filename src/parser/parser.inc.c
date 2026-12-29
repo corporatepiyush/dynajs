@@ -9073,8 +9073,10 @@ using_for_of_head:
             JS_ThrowOutOfMemory(s->ctx);
             return -1;
         }
-        dbuf_put(bc, bc->buf + pos_next, chunk_size);
-        memset(bc->buf + pos_next, OP_nop, chunk_size);
+        if (chunk_size > 0) {
+            dbuf_put(bc, bc->buf + pos_next, chunk_size);
+            memset(bc->buf + pos_next, OP_nop, chunk_size);
+        }
         s->cur_func->last_opcode_pos = bc->size - 5;
         if (label_cont >= 0)
             for (i = label_cont; i < s->cur_func->label_count; i++) {
@@ -9751,8 +9753,10 @@ static __exception int js_parse_statement_or_decl(JSParseState* s,
                 JS_ThrowOutOfMemory(s->ctx);
                 goto fail;
             }
-            dbuf_put(bc, bc->buf + pos_cont, chunk_size);
-            memset(bc->buf + pos_cont, OP_nop, chunk_size);
+            if (chunk_size > 0) {
+                dbuf_put(bc, bc->buf + pos_cont, chunk_size);
+                memset(bc->buf + pos_cont, OP_nop, chunk_size);
+            }
             s->cur_func->last_opcode_pos = bc->size - 5;
             if (label_cont >= 0)
                 for (i = label_cont; i < s->cur_func->label_count; i++) {

@@ -9,7 +9,7 @@ async function throws(l, f, ctor) { try { await f(); ok(false, l + " (no throw)"
 const X = [[1],[2],[3],[4],[5],[6]], y = [1,2,3,4,5,6];
 ok("dispose" in db.ChangeStream.prototype && "close" in db.ChangeStream.prototype && "closed" in db.ChangeStream.prototype && Symbol.dispose in db.ChangeStream.prototype && Symbol.asyncDispose in db.ChangeStream.prototype, "ChangeStream implements DynResource");
 // docdb
-const d = new db.Database("p"); const c = d.collection("c"); c.insertOne({ tags: [1, 2], k: 10 });
+const d = new db.Database({ name: "p" }); const c = d.collection("c"); c.insertOne({ tags: [1, 2], k: 10 });
 await throws("$literal function", () => c.aggregate([{ $project: { l: { $literal: () => 1 } } }]), TypeError);
 await throws("$literal symbol", () => c.aggregate([{ $project: { l: { $literal: Symbol("s") } } }]), TypeError);
 ok((await c.aggregate([{ $project: { _id: 0, l: { $literal: { a: [1, "x", null, new Date(0), 5n] } } } }])).length === 1, "$literal object ok");

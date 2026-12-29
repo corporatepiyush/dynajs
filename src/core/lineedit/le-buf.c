@@ -217,7 +217,8 @@ static int undo_record(le_t* e, size_t pos, size_t ndel, const uint8_t* del, siz
             if (kind == LE_KIND_TYPE && !r->ndel && !ndel && r->pos + r->nins == pos && !(r->nins && e->ua[r->off + r->nins - 1] == ' ' && ins[0] != ' ' && ins[0] != '\t')) {
                 if (le_grow(e, (void**)&e->ua, &e->ua_cap, e->ua_n + nins, 1))
                     goto fail;
-                memcpy(e->ua + e->ua_n, ins, nins);
+                if (nins)
+                    memcpy(e->ua + e->ua_n, ins, nins);
                 e->ua_n += nins;
                 r->nins += nins;
                 return 1;
@@ -225,7 +226,8 @@ static int undo_record(le_t* e, size_t pos, size_t ndel, const uint8_t* del, siz
             if (kind == LE_KIND_DEL && !r->nins && !nins && r->pos == pos) {
                 if (le_grow(e, (void**)&e->ua, &e->ua_cap, e->ua_n + ndel, 1))
                     goto fail;
-                memcpy(e->ua + e->ua_n, del, ndel);
+                if (ndel)
+                    memcpy(e->ua + e->ua_n, del, ndel);
                 e->ua_n += ndel;
                 r->ndel += ndel;
                 return 1;
@@ -233,8 +235,10 @@ static int undo_record(le_t* e, size_t pos, size_t ndel, const uint8_t* del, siz
             if (kind == LE_KIND_BS && !r->nins && !nins && pos + ndel == r->pos) {
                 if (le_grow(e, (void**)&e->ua, &e->ua_cap, e->ua_n + ndel, 1))
                     goto fail;
-                memmove(e->ua + r->off + ndel, e->ua + r->off, r->ndel);
-                memcpy(e->ua + r->off, del, ndel);
+                if (r->ndel)
+                    memmove(e->ua + r->off + ndel, e->ua + r->off, r->ndel);
+                if (ndel)
+                    memcpy(e->ua + r->off, del, ndel);
                 e->ua_n += ndel;
                 r->ndel += ndel;
                 r->pos = pos;
@@ -254,8 +258,10 @@ static int undo_record(le_t* e, size_t pos, size_t ndel, const uint8_t* del, siz
     r->cur0 = cur0;
     r->cur1 = cur0;
     r->kind = (uint8_t)kind;
-    memcpy(e->ua + e->ua_n, del, ndel);
-    memcpy(e->ua + e->ua_n + ndel, ins, nins);
+    if (ndel)
+        memcpy(e->ua + e->ua_n, del, ndel);
+    if (nins)
+        memcpy(e->ua + e->ua_n + ndel, ins, nins);
     e->ua_n += ndel + nins;
     e->ur_n++;
     e->ur_cur = e->ur_n;

@@ -97,8 +97,12 @@ function llvmTool(name, cc) {
         const dir = must("/bin/bash", ["-c", "cd \"$(dirname \"$(readlink -f " + q(c) + ")\")\" && pwd"]).trim();
         if (exists(dir + "/" + name)) return dir + "/" + name;
     }
-    const x = run("/usr/bin/xcrun", ["-f", name]);
-    if (x.code === 0 && x.out.trim()) return x.out.trim();
+    const w = sys.which(name);
+    if (w) return w;
+    if (exists("/usr/bin/xcrun")) {
+        const x = run("/usr/bin/xcrun", ["-f", name]);
+        if (x.code === 0 && x.out.trim()) return x.out.trim();
+    }
     die(name + " not found next to " + (cc || "clang") + " or via xcrun: the profile tools must come from the compiler's own toolchain");
 }
 
@@ -123,7 +127,9 @@ function parseArgs(argv) {
     o.outAbs = o.out.startsWith("/") ? o.out : ROOT + "/" + o.out;
     if (!(o.days >= 0)) die("--days needs a number");
     if (!o.jobs) {
-        const n = +run("/usr/sbin/sysctl", ["-n", "hw.ncpu"]).out.trim() || 4;
+        let n = 4;
+        try { n = +run("/usr/sbin/sysctl", ["-n", "hw.ncpu"]).out.trim() || 4; }
+        catch { try { n = +run("nproc", []).out.trim() || 4; } catch { n = 4; } }
         o.jobs = Math.max(1, n - 2);
     }
     return o;
@@ -253,8 +259,14 @@ SLOTS=\${RUN2_SLOT_DIR:-$ROOT/.agent-work/test-slots}; mkdir -p "$SLOTS"
 if grep -qE '(ensure(Postgres|Redis)|services_hold)' "$ROOT/$f" 2>/dev/null; then
   while :; do
     for ((j = 0; j < 24; j++)); do
-      if mkdir "$SLOTS/$j" 2>/dev/null; then echo $$ > "$SLOTS/$j/pid"; k=$j; break 2; fi
-      o=$(cat "$SLOTS/$j/pid" 2>/dev/null); [ -n "$o" ] && ! kill -0 "$o" 2>/dev/null && rm -rf "$SLOTS/$j"
+      if ( set -C; echo $$ > "$SLOTS/$j" ) 2>/dev/null; then k=$j; break 2; fi
+      o=$(cat "$SLOTS/$j" 2>/dev/null)
+      if [ -n "$o" ] && ! kill -0 "$o" 2>/dev/null; then
+        if ( set -C; echo $$ > "$SLOTS/.reclaim.$j" ) 2>/dev/null; then
+          [ "$(cat "$SLOTS/$j" 2>/dev/null)" = "$o" ] && ! kill -0 "$o" 2>/dev/null && rm -rf "$SLOTS/$j"
+          rm -f "$SLOTS/.reclaim.$j"
+        fi
+      fi
     done
     sleep 0.05
   done

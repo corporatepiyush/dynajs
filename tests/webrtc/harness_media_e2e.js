@@ -175,7 +175,7 @@ t.test("BUNDLE: MID routes each stream to its own receiver; no cross-talk", asyn
     a.ok(await until(() => ry.every((u, i) => (H.stats(u.receiver) || {}).pkts === want[i])), "per-receiver counts");
     ry.forEach((u, i) => a.eq(H.stats(u.receiver).ssrc, ssrcOf(x, xs[i].mid), "ssrc of m=" + i));
     a.eq(H.counts(ry[0].receiver).unroutable, 0);
-    a.ok(ry.every((u) => !u.receiver.track.muted), "all three unmuted");
+    a.ok(await until(() => ry.every((u) => !u.receiver.track.muted)), "all three unmuted");
     closeAll(x, y);
 });
 

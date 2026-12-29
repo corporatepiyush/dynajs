@@ -172,19 +172,23 @@ static void case_elastic_cap_retire(void)
     dyn_pool_t* p = dyn_pool_new(4, 64);
     dyn_pool_chan_t* ch = dyn_pool_chan_new(p);
     dyn_pool_stats_t st;
-    int i, n = 4 + (int)POOL_ELASTIC_MAX + 6, e;
+    int base = 4, i, n, e;
     CHECK(p && ch, "pool + chan (elastic)");
     if (!p || !ch)
         return;
+    dyn_pool_stats(p, &st);
+    if (st.threads > 1u && (int)(st.threads - 1u) < base)
+        base = (int)(st.threads - 1u);
+    n = base + (int)POOL_ELASTIC_MAX + 6;
     reset();
     for (i = 0; i < n; i++)
         CHECK(dyn_pool_submit(ch, w_hold, d_count, NULL) == 0, "blocking job %d admitted", i);
-    e = wait_entered(4 + (int)POOL_ELASTIC_MAX, 5000);
-    CHECK(e == 4 + (int)POOL_ELASTIC_MAX, "%d blocking jobs ran at once on 4 threads; expected 4 + %u elastic",
-        e, POOL_ELASTIC_MAX);
+    e = wait_entered(base + (int)POOL_ELASTIC_MAX, 5000);
+    CHECK(e == base + (int)POOL_ELASTIC_MAX, "%d blocking jobs ran at once on %d threads; expected %d + %u elastic",
+        e, base, base, POOL_ELASTIC_MAX);
     usleep(100000);
-    CHECK(atomic_load(&g_entered) == 4 + (int)POOL_ELASTIC_MAX, "the elastic cap holds: %d entered, cap %u",
-        atomic_load(&g_entered), 4 + POOL_ELASTIC_MAX);
+    CHECK(atomic_load(&g_entered) == base + (int)POOL_ELASTIC_MAX, "the elastic cap holds: %d entered, cap %u",
+        atomic_load(&g_entered), (unsigned)base + POOL_ELASTIC_MAX);
     dyn_pool_stats(p, &st);
     CHECK(st.blocking_live == POOL_ELASTIC_MAX && st.blocking_peak == POOL_ELASTIC_MAX,
         "blocking live %u peak %u, expected %u", st.blocking_live, st.blocking_peak, POOL_ELASTIC_MAX);
@@ -466,7 +470,8 @@ static void case_nopend(void)
 
 static void case_capio(void)
 {
-    dyn_pool_t* p = dyn_pool_new(8, 64);
+    int cap = (int)POOL_CPU_CAP_MIN;
+    dyn_pool_t* p = dyn_pool_new((unsigned)cap, 64);
     dyn_pool_chan_t* ch = dyn_pool_chan_new(p);
     _Atomic int hit = 0;
     struct timespec t0;
@@ -476,22 +481,22 @@ static void case_capio(void)
     if (!p || !ch)
         return;
     reset();
-    for (i = 0; i < 10; i++)
+    for (i = 0; i < cap + 2; i++)
         dyn_pool_submit_cpu(ch, w_hold, d_count, NULL);
-    e = wait_entered(8, 3000);
-    CHECK(e == 8, "cpu work runs pool-wide: 7 regular threads + the spare (%d)", e);
+    e = wait_entered(cap, 3000);
+    CHECK(e == cap, "cpu work runs pool-wide: %d regular threads + the spare (%d)", cap - 1, e);
     usleep(50000);
-    CHECK(atomic_load(&g_entered) == 8, "no 9th cpu job runs at once (%d)", atomic_load(&g_entered));
+    CHECK(atomic_load(&g_entered) == cap, "no %dth cpu job runs at once (%d)", cap + 1, atomic_load(&g_entered));
     dyn_pool_submit(ch, w_mark, d_count, (void*)&hit);
     clock_gettime(CLOCK_MONOTONIC, &t0);
     while (!atomic_load(&hit) && (ms = ms_since(&t0)) < 1000)
         usleep(200);
     CHECK(atomic_load(&hit), "an io job runs on the thread the cpu cap keeps free while cpu work holds (%ld ms)", ms);
     gate(1);
-    CHECK(drain_until(ch, 11, 5000) == 11, "all 11 jobs complete");
+    CHECK(drain_until(ch, cap + 3, 5000) == cap + 3, "all %d jobs complete", cap + 3);
     dyn_pool_chan_free(ch);
     dyn_pool_free(p);
-    printf("  capio: cpu 8 wide, io served in %ld ms: ok\n", ms);
+    printf("  capio: cpu %d wide, io served in %ld ms: ok\n", cap, ms);
 }
 
 static void w_nop(void* arg)
@@ -501,7 +506,8 @@ static void w_nop(void* arg)
 
 static void case_capleak(void)
 {
-    dyn_pool_t* p = dyn_pool_new(8, 64);
+    int cap = (int)POOL_CPU_CAP_MIN;
+    dyn_pool_t* p = dyn_pool_new((unsigned)cap, 64);
     dyn_pool_chan_t* ch = dyn_pool_chan_new(p);
     _Atomic int hit = 0;
     struct timespec t0;
@@ -518,17 +524,17 @@ static void case_capleak(void)
     }
     CHECK(got == 40000, "40000 racing cpu jobs complete (%d)", got);
     reset();
-    for (i = 0; i < 10; i++)
+    for (i = 0; i < cap + 2; i++)
         dyn_pool_submit_cpu(ch, w_hold, d_count, NULL);
-    e = wait_entered(8, 3000);
-    CHECK(e == 8, "after racing takes the cpu cap still admits 7 regular threads + the spare (%d)", e);
+    e = wait_entered(cap, 3000);
+    CHECK(e == cap, "after racing takes the cpu cap still admits %d regular threads + the spare (%d)", cap - 1, e);
     dyn_pool_submit(ch, w_mark, d_count, (void*)&hit);
     clock_gettime(CLOCK_MONOTONIC, &t0);
     while (!atomic_load(&hit) && (ms = ms_since(&t0)) < 1000)
         usleep(200);
     CHECK(atomic_load(&hit), "after racing takes an io job still runs beside held cpu work (%ld ms)", ms);
     gate(1);
-    CHECK(drain_until(ch, 11, 5000) == 11, "all 11 jobs complete (capleak)");
+    CHECK(drain_until(ch, cap + 3, 5000) == cap + 3, "all %d jobs complete (capleak)", cap + 3);
     dyn_pool_chan_free(ch);
     dyn_pool_free(p);
     printf("  capleak: 40000 racing takes, cap intact: ok\n");
@@ -536,7 +542,8 @@ static void case_capleak(void)
 
 static void case_smallcap(void)
 {
-    dyn_pool_t* p = dyn_pool_new(4, 64);
+    int small = POOL_CPU_CAP_MIN > 2u ? (int)(POOL_CPU_CAP_MIN / 2u) : 1;
+    dyn_pool_t* p = dyn_pool_new((unsigned)small, 64);
     dyn_pool_chan_t* ch = dyn_pool_chan_new(p);
     dyn_pool_stats_t st;
     int i, e;
@@ -544,19 +551,19 @@ static void case_smallcap(void)
     if (!p || !ch)
         return;
     reset();
-    for (i = 0; i < 6; i++)
+    for (i = 0; i < small + 2; i++)
         dyn_pool_submit_cpu(ch, w_hold, d_count, NULL);
-    e = wait_entered(4, 3000);
-    CHECK(e == 4, "a pool under %u threads runs cpu work on all 4 regular threads (%d)", POOL_CPU_CAP_MIN, e);
+    e = wait_entered(small, 3000);
+    CHECK(e == small, "a pool under %u threads runs cpu work on all %d regular threads (%d)", POOL_CPU_CAP_MIN, small, e);
     usleep(50000);
     dyn_pool_stats(p, &st);
-    CHECK(atomic_load(&g_entered) == 4, "no 5th cpu job runs at once (%d)", atomic_load(&g_entered));
+    CHECK(atomic_load(&g_entered) == small, "no %dth cpu job runs at once (%d)", small + 1, atomic_load(&g_entered));
     CHECK(st.spare_kicks == 0, "no cpu cap under %u threads: the spare is never kicked (%llu)", POOL_CPU_CAP_MIN, st.spare_kicks);
     gate(1);
-    CHECK(drain_until(ch, 6, 5000) == 6, "all 6 jobs complete (smallcap)");
+    CHECK(drain_until(ch, small + 2, 5000) == small + 2, "all %d jobs complete (smallcap)", small + 2);
     dyn_pool_chan_free(ch);
     dyn_pool_free(p);
-    printf("  smallcap: 4 threads, cpu 4 wide, no spare: ok\n");
+    printf("  smallcap: %d threads, cpu %d wide, no spare: ok\n", small, small);
 }
 
 static void case_cooldown(void)

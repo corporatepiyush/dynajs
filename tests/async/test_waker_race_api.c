@@ -19,7 +19,7 @@
 
 enum { PASS_THROUGH, LATE_POST, EINTR_EMPTY, EINTR_QUEUED };
 
-static _Atomic int fault, go, posted;
+static _Atomic int fault, armed, go, posted;
 static int fired, pipe_fd = -1;
 static int fails, checks;
 static const char* current = "";
@@ -68,6 +68,26 @@ ssize_t wk_read(int fd, void* buf, size_t n)
         check(read(fd, buf, n) > 0, "the pipe held the wake byte before the fault emptied it");
     errno = EINTR;
     return -1;
+}
+
+static JSValue h_gate_arm(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)
+{
+    (void)ctx;
+    (void)this_val;
+    (void)argc;
+    (void)argv;
+    atomic_store(&armed, 1);
+    return JS_UNDEFINED;
+}
+
+static JSValue h_gate_ready(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)
+{
+    (void)ctx;
+    (void)this_val;
+    (void)argc;
+    (void)argv;
+    wait_flag(&armed);
+    return JS_UNDEFINED;
 }
 
 static JSValue h_gate_wait(JSContext* ctx, JSValueConst this_val, int argc, JSValueConst* argv)
@@ -138,8 +158,9 @@ static JSContext* new_ctx(JSRuntime* rt)
         const char* name;
         JSCFunction* fn;
         int len;
-    } host[] = { { "gateWait", h_gate_wait, 0 }, { "gatePosted", h_gate_posted, 0 }, { "pipeBytes", h_pipe_bytes, 0 },
-        { "check", h_check, 2 }, { "stalled", h_stalled, 1 } };
+    } host[] = { { "gateArm", h_gate_arm, 0 }, { "gateReady", h_gate_ready, 0 },
+        { "gateWait", h_gate_wait, 0 }, { "gatePosted", h_gate_posted, 0 },
+        { "pipeBytes", h_pipe_bytes, 0 }, { "check", h_check, 2 }, { "stalled", h_stalled, 1 } };
     JSContext* ctx = JS_NewContext(rt);
     JSValue g;
     size_t i;
@@ -176,6 +197,7 @@ static void run(const char* only, const char* name, int f, const char* worker, c
         check(0, "the worker script was written");
         return;
     }
+    atomic_store(&armed, 0);
     atomic_store(&go, 0);
     atomic_store(&posted, 0);
     fired = 0;
@@ -214,10 +236,10 @@ static void run(const char* only, const char* name, int f, const char* worker, c
     unlink(path);
 }
 
-#define ONE "Worker.parent.postMessage(1);\n"
+#define ONE "gateReady(); Worker.parent.postMessage(1);\n"
 #define RECEIVE(n)                                                                             \
     "await new Promise((done) => { w.onmessage = (e) => { got.push(e.data); "                  \
-    "if (got.length === " #n ") done(); }; });\n"
+    "if (got.length === " #n ") done(); }; gateArm(); });\n"
 
 int main(int argc, char** argv)
 {
@@ -226,13 +248,13 @@ int main(int argc, char** argv)
     run(only, "a post that lands between the drain and the clear is delivered", LATE_POST,
         ONE "gateWait(); Worker.parent.postMessage(2); gatePosted();\n",
         "await new Promise((done) => { const h = (e) => { got.push(e.data); if (got.length === 2) done(); else w.onmessage = h; };"
-        " w.onmessage = h; });\n"
+        " w.onmessage = h; gateArm(); });\n"
         "check(String(got) === '1,2', 'both messages, in order');\n");
     run(only, "an interrupted clear that finds the pipe empty returns", EINTR_EMPTY, ONE,
         RECEIVE(1) "check(String(got) === '1', 'the message');\n");
     run(only, "an interrupted clear with the byte still queued is retried", EINTR_QUEUED, ONE,
         "await new Promise((done) => { w.onmessage = (e) => { got.push(e.data); "
-        "check(pipeBytes() === 0, 'the pipe is empty once the queue is'); done(); }; });\n");
+        "check(pipeBytes() === 0, 'the pipe is empty once the queue is'); done(); }; gateArm(); });\n");
     printf("waker_race_api: %d checks, %d failed\n", checks, fails);
     return fails || !checks ? 1 : 0;
 }

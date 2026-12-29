@@ -21,7 +21,7 @@ dyn_static_root_t* dyn_static_root_new(const char* dir)
         free(r);
         return NULL;
     }
-    r->root_fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    r->root_fd = -1;
     return r;
 }
 
@@ -35,71 +35,66 @@ void dyn_static_root_free(dyn_static_root_t* r)
     free(r);
 }
 
-static int open_walk_from(int root_fd, const char* rel, int* status)
+static int static_path_inside(const char* root_real, size_t rlen, const char* target_real)
 {
-    int cur_fd = root_fd;
-    const char* p = rel;
-
-    for (;;) {
-        const char* slash = strchr(p, '/');
-        size_t seglen = slash ? (size_t)(slash - p) : strlen(p);
-        int is_dir = (slash != NULL);
-        char seg[256];
-        int next_fd;
-
-        if (seglen == 0 || seglen >= sizeof(seg)) {
-            *status = seglen == 0 ? 403 : 404;
-            if (cur_fd != root_fd)
-                close(cur_fd);
-            return -1;
-        }
-        if ((seglen == 1 && p[0] == '.') || (seglen == 2 && p[0] == '.' && p[1] == '.')) {
-            *status = 403;
-            if (cur_fd != root_fd)
-                close(cur_fd);
-            return -1;
-        }
-        memcpy(seg, p, seglen);
-        seg[seglen] = '\0';
-        next_fd = openat(cur_fd, seg,
-            O_RDONLY | O_NOFOLLOW | O_CLOEXEC | (is_dir ? O_DIRECTORY : 0));
-        if (cur_fd != root_fd)
-            close(cur_fd);
-        if (next_fd < 0) {
-            int e = errno;
-            if (e == ELOOP || e == EACCES || e == EPERM)
-                *status = 403;
-            else if (e == ENOENT || e == ENOTDIR || e == ENAMETOOLONG)
-                *status = 404;
-            else
-                *status = 500;
-            return -1;
-        }
-        if (!is_dir)
-            return next_fd;
-        cur_fd = next_fd;
-        p = slash + 1;
-    }
+    if (strcmp(target_real, root_real) == 0)
+        return 1;
+    if (rlen == 1 && root_real[0] == '/')
+        return target_real[0] == '/';
+    return strncmp(target_real, root_real, rlen) == 0 && target_real[rlen] == '/';
 }
 
 int dyn_static_open(dyn_static_root_t* r, const char* rel, int* status)
 {
-    int tmp_root = -1;
-    int fd;
+    char root_real[PATH_MAX];
+    char cand[PATH_MAX];
+    char target_real[PATH_MAX];
+    size_t rlen;
+    int n, fd;
 
-    if (!r || !rel || rel[0] == '\0' || rel[0] == '/') {
+    if (!r || !r->dir || !rel || rel[0] == '\0' || rel[0] == '/') {
         *status = 403;
         return -1;
     }
-    if (r->root_fd >= 0)
-        return open_walk_from(r->root_fd, rel, status);
-    tmp_root = open(r->dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (tmp_root < 0) {
+    if (!realpath(r->dir, root_real)) {
+        int e = errno;
+        *status = (e == EACCES || e == EPERM) ? 403 : 404;
+        return -1;
+    }
+    rlen = strlen(root_real);
+    while (rlen > 1 && root_real[rlen - 1] == '/')
+        root_real[--rlen] = '\0';
+
+    n = snprintf(cand, sizeof(cand), "%s/%s", root_real, rel);
+    if (n < 0 || (size_t)n >= sizeof(cand)) {
         *status = 404;
         return -1;
     }
-    fd = open_walk_from(tmp_root, rel, status);
-    close(tmp_root);
+    if (!realpath(cand, target_real)) {
+        int e = errno;
+        if (e == EACCES || e == EPERM)
+            *status = 403;
+        else if (e == ENOENT || e == ENOTDIR || e == ELOOP || e == ENAMETOOLONG)
+            *status = 404;
+        else
+            *status = 500;
+        return -1;
+    }
+    if (!static_path_inside(root_real, rlen, target_real)) {
+        *status = 403;
+        return -1;
+    }
+    fd = open(target_real, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        int e = errno;
+        if (e == ELOOP || e == EACCES || e == EPERM)
+            *status = 403;
+        else if (e == ENOENT || e == ENOTDIR || e == ENAMETOOLONG)
+            *status = 404;
+        else
+            *status = 500;
+        return -1;
+    }
     return fd;
 }
 #endif

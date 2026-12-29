@@ -1,0 +1,98 @@
+module,kind,exports,direct_deps,reverse_deps,shared_kits,tests_dir,js_suites,ctests,san_targets,probes,blackbox_suites
+args,module,dyna:args,,,,tests/args,9,5,0,1,
+arrow,module,dyna:arrow,,,src/core/dyn-compress.c src/core/dyn-compress.h,tests/arrow,11,2,0,0,
+asn1,module,dyna:asn1,,,,tests/asn1,13,0,0,0,bb_serialize.js
+async,module,dyna:async,,,,tests/async,12,6,5,2,bb_async.js
+audio,module,dyna:audio,,,src/core/sigk,tests/audio,30,3,0,0,
+bench,module,dyna:bench,,,,tests/bench,6,0,0,0,bb_bench.js
+bytes,module,dyna:bytes,,,,tests/bytes,29,0,0,1,bb_bytes.js
+canvas,module,dyna:canvas,,,src/core/imgk,tests/canvas,4,1,0,0,
+compress,module,dyna:compress,,,src/core/dyn-ac.c src/core/dyn-ac.h src/core/dyn-snappy.c src/core/dyn-snappy.h,tests/compress,74,3,0,0,bb_compress.js
+config,module,dyna:config,,,,tests/config,38,1,0,1,bb_config.js
+cron,module,dyna:cron,,,src/core/cronk,tests/cron,18,3,0,1,
+crypto,module,dyna:crypto dyna:hash,,,src/core/cryptok,tests/crypto,180,11,4,3,bb_compress.js bb_crypto.js bb_hash.js bb_oauth2.js
+csv,module,dyna:csv,,,src/core/dfk,tests/csv,39,1,0,2,bb_csv.js
+dataframe,module,dyna:dataframe,,,src/core/dfk,tests/dataframe,23,1,0,1,bb_dataframe.js
+decimal,module,dyna:decimal,,,,tests/decimal,23,1,0,1,bb_decimal.js
+dkim,module,dyna:dkim,,,,tests/dkim,12,2,0,1,
+dns,module,dyna:dns,,,,tests/dns,9,4,3,1,bb_net.js
+docdb,module,dyna:docdb,mmapds vserialize,,src/core/bson src/core/ds,tests/docdb,39,4,0,2,bb_docdb.js
+email,module,dyna:email,,,,tests/email,20,0,0,1,
+encoding,module,dyna:encoding,,otp,,tests/encoding,80,0,0,0,bb_encoding.js bb_hash.js bb_oauth2.js
+ffi,module,dyna:ffi,,,,tests/ffi,3,0,0,1,
+fido,module,dyna:fido,,,src/core/webauthnk,tests/fido,3,3,2,0,
+file,module,dyna:file,,,,tests/file,253,10,2,9,bb_docdb.js bb_file.js bb_http.js bb_log.js bb_net.js bb_scrape.js bb_stream.js bb_sys.js bb_uring.js
+ftp,module,dyna:ftp,tls,,src/core/netipk,tests/ftp,7,2,1,0,
+fts,module,dyna:fts,,,,tests/fts,6,2,0,1,
+grpc,module,dyna:grpc,tls,,,tests/grpc,10,1,0,0,
+html,module,dyna:html,,,src/core/htmlkit src/core/markdown,tests/html,30,5,0,1,bb_html.js bb_scrape.js
+http,module,dyna:http,metrics tls,llm s3 scrape,src/core/httpk,tests/http,42,8,2,1,bb_globals.js bb_http.js bb_net.js bb_scrape.js
+image,module,dyna:image,,,src/core/imgk src/core/svg,tests/image,65,1,0,0,
+imap,module,dyna:imap,tls,,src/core/mailk,tests/imap,6,5,1,0,
+jobqueue,module,dyna:jobqueue,,,src/core/cronk,tests/jobqueue,4,2,0,1,
+json,module,dyna:json,,,,tests/json,23,1,0,2,bb_json.js bb_stream.js
+kv,module,dyna:kv,,,,tests/kv,10,2,0,1,
+lexparse,module,dyna:lexparse,mmapds,,,tests/lexparse,9,0,0,0,
+llm,module,dyna:llm,http tls,,src/core/httpk,tests/llm,8,2,0,2,
+log,module,dyna:log,,,,tests/log,14,1,0,2,bb_log.js
+matcher,module,dyna:matcher,,,src/core/dyn-ac.c src/core/dyn-ac.h,tests/matcher,31,3,0,1,bb_matcher.js
+mathx,module,dyna:mathx,nn,nn,src/core/sigk,tests/mathx,133,13,0,1,bb_mathx.js bb_simd.js
+mesh,module,dyna:mesh,,,src/core/dyn-pqk.c src/core/dyn-pqk.h,tests/mesh,4,11,0,2,
+metrics,module,dyna:metrics,,http llm s3 scrape,,tests/metrics,8,0,0,0,bb_net.js
+ml,module,dyna:ml,,,,tests/ml,86,3,0,1,bb_ml.js
+mmapds,module,dyna:mmapds,,docdb lexparse vec,,tests/mmapds,96,1,0,1,
+mqtt,module,dyna:mqtt,tls,,,tests/mqtt,9,1,0,0,
+mysql,module,dyna:mysql,tls,,,tests/mysql,7,1,0,0,
+nats,module,dyna:nats,tls,,,tests/nats,7,1,0,0,
+net,module,dyna:net,tls,,,tests/net,51,37,27,8,bb_http.js bb_net.js
+netip,module,dyna:netip,,,src/core/netipk,tests/netip,28,1,0,0,bb_net.js
+nlp,module,dyna:nlp,,,src/core/dyn-persist.c src/core/dyn-persist.h,tests/nlp,21,16,0,3,
+nn,module,dyna:nn,mathx,mathx,src/core/tensork,tests/nn,52,7,0,2,
+oauth2,module,dyna:oauth2,,,,tests/oauth2,31,0,0,0,bb_oauth2.js
+otel,module,dyna:otel,,,,tests/otel,12,14,0,0,
+otp,module,dyna:otp,encoding,,src/core/cryptok,tests/otp,22,0,0,2,
+parquet,module,dyna:parquet,,,src/core/dyn-compress.c src/core/dyn-compress.h src/core/dyn-snappy.c src/core/dyn-snappy.h,tests/parquet,10,2,0,0,
+pdf,module,dyna:pdf,,,src/core/dyn-compress.c src/core/dyn-compress.h,tests/pdf,11,1,0,0,
+pop3,module,dyna:pop3,tls,,src/core/mailk,tests/pop3,5,3,1,0,
+posix,module,dyna:posix,,,,tests/posix,27,2,0,2,
+postgres,module,dyna:postgres,tls,,,tests/postgres,12,9,14,7,bb_net.js
+protobuf,module,dyna:protobuf,,,,tests/protobuf,15,0,0,1,bb_serialize.js
+proxy,module,dyna:proxy,,,,tests/proxy,8,0,0,0,bb_net.js
+pty,module,dyna:pty,,,,tests/pty,2,1,0,1,
+random,module,dyna:random,,,,tests/random,16,0,0,1,bb_random.js
+raylib,ext,dyna:raylib,,,,tests/raylib,0,0,0,0,
+redis,module,dyna:redis,tls,,,tests/redis,11,5,11,7,bb_net.js
+s3,module,dyna:s3,http tls,,,tests/s3,5,1,0,0,
+schema,module,dyna:schema,,,src/core/bson,tests/schema,16,1,0,1,bb_schema.js
+scrape,module,dyna:scrape,http tls,,src/core/httpk,tests/scrape,21,3,0,1,bb_scrape.js
+sdl,ext,dyna:sdl,,,,tests/sdl,0,0,0,0,
+semver,module,dyna:semver,,,,tests/semver,37,1,0,1,bb_semver.js
+sftp,module,dyna:sftp,ssh,,,tests/sftp,5,0,0,0,
+simd,module,dyna:simd,,,src/core/tensork,tests/simd,130,17,0,0,bb_simd.js
+smpp,module,dyna:smpp,tls,,,tests/smpp,6,4,1,0,
+smtp,module,dyna:smtp,tls,,src/core/mailk,tests/smtp,10,5,1,0,
+sql,module,dyna:sql,,,,tests/sql,27,1,0,1,
+sqlite,module,dyna:sqlite,,,,tests/sqlite,20,0,0,1,bb_net.js
+ssh,module,dyna:ssh,,sftp,src/core/cryptok,tests/ssh,6,1,0,0,
+svg,module,dyna:svg,,,src/core/svg,tests/svg,7,1,0,1,
+sys,module,dyna:sys,,,,tests/sys,186,7,10,12,bb_http.js bb_log.js bb_scrape.js bb_sys.js
+term,module,dyna:term,,,src/core/htmlkit src/core/markdown,tests/term,12,18,1,10,
+test,module,dyna:test,,,,tests/test,187,0,0,0,
+time,module,dyna:time,,,,tests/time,46,1,0,0,bb_time.js
+tls,feature,,,ftp grpc http imap llm mqtt mysql nats net pop3 postgres redis s3 scrape smpp smtp uring webrtc,,tests/tls,7,2,2,0,
+transformer,module,dyna:transformer,,,src/core/tensork,tests/transformer,6,4,0,0,
+ts,module,dyna:ts,,,,tests/ts,14,1,0,0,
+ui,ext,dyna:ui,,,,tests/ui,0,1,0,0,
+unicode,module,dyna:unicode,,,,tests/unicode,13,4,0,1,
+uring,ext,dyna:uring,tls,,,tests/uring,1,6,0,0,bb_uring.js
+url,module,dyna:url,,,,tests/url,35,2,0,1,bb_globals.js bb_oauth2.js bb_url.js bb_validate.js
+uuid,module,dyna:uuid,,,,tests/uuid,34,1,0,0,bb_uuid.js
+validate,module,dyna:validate,,,,tests/validate,74,1,0,0,bb_validate.js
+vec,module,dyna:vec,mmapds,,src/core/ds src/core/dyn-persist.c src/core/dyn-persist.h,tests/vec,16,9,0,2,
+vm,module,dyna:vm,,,src/core/dyn-pqk.c src/core/dyn-pqk.h,tests/vm,3,1,0,1,
+vserialize,module,dyna:serialize,,docdb,src/core/bson,tests/serialize,42,1,1,0,bb_globals.js bb_serialize.js
+webauthn,module,dyna:webauthn,,,src/core/webauthnk,tests/webauthn,4,2,1,0,
+webrtc,module,dyna:webrtc,tls,,,tests/webrtc,9,8,1,0,
+wireguard,module,dyna:wireguard,,,,tests/wireguard,6,8,0,0,
+xml,module,dyna:xml,,,,tests/xml,30,1,0,1,bb_xml.js
+yaml,module,dyna:yaml,,,,tests/yaml,27,1,0,0,bb_yaml.js

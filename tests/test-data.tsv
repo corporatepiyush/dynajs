@@ -93,9 +93,9 @@ tests/corpus/ref/mathx_vectors.js	29135477ab17e41e8939fc5e667ad8070bc792fcb694d4
 tests/corpus/ref/semver_vectors.js	5c25e40ddacfd8868bbf20485d93c519984a5355781faf59bcc7fe6b4b1cd9a3	gen:node tests/ref/gen_semver_ref_vectors.mjs
 tests/corpus/ref/signal_vectors.js	9849ec415617afb91f1e2242945ce75066e66d696279ae7d96a0e69628ac4b2e	gen:sh tests/ref/py.sh tests/ref/gen_signal_ref_vectors.py
 tests/corpus/ref/stats_vectors.js	4502dc69a800e5c659333271501efbf55651aa2c4c483f9971c0bfd27700f051	gen:sh tests/ref/py.sh tests/ref/gen_stats_ref_vectors.py
-tests/corpus/snowball/english/COPYING	359c9dc0eadeec2a4376cefd12cab1cb7cdedc3b064fac3075c04e916de05a19	url:https://raw.githubusercontent.com/snowballstem/snowball-data/master/COPYING
-tests/corpus/snowball/english/output.txt	8bb926ad62d3f4bb067f530ae754cee26ecd48de56192629af4dba32c34991a6	url:https://raw.githubusercontent.com/snowballstem/snowball-data/master/english/output.txt
-tests/corpus/snowball/english/voc.txt	9e44b83e85d8b9c41ed40a0dd0d17a3ca9e7eb3a04683992982e7834f96ebc0f	url:https://raw.githubusercontent.com/snowballstem/snowball-data/master/english/voc.txt
+tests/corpus/snowball/english/COPYING	359c9dc0eadeec2a4376cefd12cab1cb7cdedc3b064fac3075c04e916de05a19	url:https://raw.githubusercontent.com/snowballstem/snowball-data/ca1919d397e11f83ea08de2dbb4126679f592ca5/COPYING
+tests/corpus/snowball/english/output.txt	8bb926ad62d3f4bb067f530ae754cee26ecd48de56192629af4dba32c34991a6	url:https://raw.githubusercontent.com/snowballstem/snowball-data/ca1919d397e11f83ea08de2dbb4126679f592ca5/english/output.txt
+tests/corpus/snowball/english/voc.txt	9e44b83e85d8b9c41ed40a0dd0d17a3ca9e7eb3a04683992982e7834f96ebc0f	url:https://raw.githubusercontent.com/snowballstem/snowball-data/ca1919d397e11f83ea08de2dbb4126679f592ca5/english/voc.txt
 tests/corpus/wpt/urltestdata.json	b8767904d25029a46e0d297e1320ded3a733322f489caa5a482c886fb11e9238	url:https://raw.githubusercontent.com/web-platform-tests/wpt/73b3c135f806a34a2bc0d32c1301c0b692b08f82/url/resources/urltestdata.json
 tests/crypto/blake3_official_vectors.json	dcb91ea8accc77e6d6e632af7cdc1a99a9f3ae78cf648da595c7d064db32f624	url:https://raw.githubusercontent.com/BLAKE3-team/BLAKE3/master/test_vectors/test_vectors.json
 tests/corpus/noise/cacophony.txt	3bde7c09a6f349ee11c825c50fcc02649f8f02a47c857a459206b357f9386cae	url:https://raw.githubusercontent.com/haskell-cryptography/cacophony/master/vectors/cacophony.txt

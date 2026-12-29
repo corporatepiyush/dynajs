@@ -80,6 +80,8 @@ JSValue pty_error(JSContext* ctx, const char* kind, const char* code, const char
     char msg[256];
     va_list ap;
     JSValue ex;
+    if (JS_HasUncatchableException(ctx))
+        return JS_UNDEFINED;
     va_start(ap, fmt);
     vsnprintf(msg, sizeof msg, fmt, ap);
     va_end(ap);
@@ -108,7 +110,7 @@ JSValue pty_error(JSContext* ctx, const char* kind, const char* code, const char
 void pty_settle(JSContext* ctx, JSValue* res, JSValue* rej, JSValue val, int failed)
 {
     JSValue f = failed ? *rej : *res;
-    if (!JS_IsUndefined(f)) {
+    if (!JS_IsUndefined(f) && !JS_HasUncatchableException(ctx)) {
         JSValue r = JS_Call(ctx, f, JS_UNDEFINED, 1, (JSValueConst*)&val);
         if (!JS_IsException(r))
             JS_FreeValue(ctx, r);
@@ -333,7 +335,7 @@ void pty_try_reap(jspty_t* jp)
         jp->xfd = -1;
     }
     if (!JS_IsUndefined(jp->wait_res)) {
-        JSValue r = pty_wait_result(jp);
+        JSValue r = JS_HasUncatchableException(jp->ctx) ? JS_UNDEFINED : pty_wait_result(jp);
         JS_FreeValue(jp->ctx, jp->wait_promise);
         jp->wait_promise = JS_UNDEFINED;
         pty_settle(jp->ctx, &jp->wait_res, &jp->wait_rej, r, JS_IsException(r));

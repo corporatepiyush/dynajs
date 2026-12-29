@@ -46,6 +46,7 @@ typedef struct {
     _Atomic uint32_t wake_armed;
     _Atomic uint32_t stop;
     int started;
+    int init_state;
     int atexit_reg;
     wrt_pc** pcs;
     size_t npcs;
@@ -306,7 +307,16 @@ static void* wrt_loop_main(void* arg)
 {
     (void)arg;
     struct wrt_rt_bridge* wake_list[64];
-    int bfd = dyn_aio_backend_fd(g_loop.aio);
+    struct dyn_aio* aio = dyn_aio_new(512u, 0u);
+    pthread_mutex_lock(&g_loop.exec_mu);
+    g_loop.aio = aio;
+    g_loop.init_state = aio ? 1 : -1;
+    pthread_cond_broadcast(&g_loop.sync_cv);
+    pthread_mutex_unlock(&g_loop.exec_mu);
+    if (!aio)
+        return NULL;
+
+    int bfd = dyn_aio_backend_fd(aio);
     uint64_t earliest = UINT64_MAX;
 
     while (!atomic_load_explicit(&g_loop.stop, memory_order_acquire)) {
@@ -352,7 +362,10 @@ static void* wrt_loop_main(void* arg)
             pthread_cond_broadcast(&g_loop.sync_cv);
         }
 
-        (void)dyn_aio_run_us(g_loop.aio, 0);
+        if (pfds[0].revents & POLLIN)
+            dyn_aio_drain(aio);
+        else
+            (void)dyn_aio_run_us(aio, 0);
 
         uint64_t now = wrt_now_us();
         earliest = UINT64_MAX;
@@ -387,6 +400,10 @@ static void* wrt_loop_main(void* arg)
         for (size_t k = 0u; k < nwake; k++)
             wrt_rt_bridge_wake(wake_list[k]);
     }
+    pthread_mutex_lock(&g_loop.exec_mu);
+    g_loop.aio = NULL;
+    pthread_mutex_unlock(&g_loop.exec_mu);
+    dyn_aio_free(aio);
     return NULL;
 }
 
@@ -434,8 +451,12 @@ static int wrt_loop_ensure_started(void)
         pthread_mutex_unlock(&g_loop.sync_mu);
         return -1;
     }
-    g_loop.aio = dyn_aio_new(512u, 0u);
-    if (!g_loop.aio) {
+    atomic_store_explicit(&g_loop.stop, 0u, memory_order_release);
+    atomic_store_explicit(&g_loop.wake_armed, 0u, memory_order_release);
+    pthread_mutex_lock(&g_loop.exec_mu);
+    g_loop.init_state = 0;
+    pthread_mutex_unlock(&g_loop.exec_mu);
+    if (pthread_create(&g_loop.thr, NULL, wrt_loop_main, NULL) != 0) {
         close(g_loop.wake_fd[0]);
         close(g_loop.wake_fd[1]);
         g_loop.wake_fd[0] = -1;
@@ -443,11 +464,13 @@ static int wrt_loop_ensure_started(void)
         pthread_mutex_unlock(&g_loop.sync_mu);
         return -1;
     }
-    atomic_store_explicit(&g_loop.stop, 0u, memory_order_release);
-    atomic_store_explicit(&g_loop.wake_armed, 0u, memory_order_release);
-    if (pthread_create(&g_loop.thr, NULL, wrt_loop_main, NULL) != 0) {
-        dyn_aio_free(g_loop.aio);
-        g_loop.aio = NULL;
+    pthread_mutex_lock(&g_loop.exec_mu);
+    while (g_loop.init_state == 0)
+        pthread_cond_wait(&g_loop.sync_cv, &g_loop.exec_mu);
+    int init_ok = g_loop.init_state > 0;
+    pthread_mutex_unlock(&g_loop.exec_mu);
+    if (!init_ok) {
+        (void)pthread_join(g_loop.thr, NULL);
         close(g_loop.wake_fd[0]);
         close(g_loop.wake_fd[1]);
         g_loop.wake_fd[0] = -1;

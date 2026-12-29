@@ -641,7 +641,7 @@ const T3 = [
   ["x.secondsSince(y) === -y.secondsSince(x)", () => { const x = D(2024, 0, 15), y = D(2024, 1, 15); return x.secondsSince(y) === -y.secondsSince(x); }, true],
   ["x.minutesUntil(y) === y.minutesSince(x)", () => { const x = D(2024, 0, 15), y = D(2024, 2, 15); return x.minutesUntil(y) === y.minutesSince(x); }, true],
   ["x.daysUntil(y) === y.daysSince(x)", () => { const x = D(2024, 0, 1), y = D(2024, 3, 1); return x.daysUntil(y) === y.daysSince(x); }, true],
-  ["d.millisecondsAgo() === -d.millisecondsFromNow()", () => { const d = new Date(Date.now() - 60000); return d.millisecondsAgo() === -d.millisecondsFromNow(); }, true],
+  ["d.millisecondsAgo() === -d.millisecondsFromNow()", () => { const d = new Date(Date.now() - 60000); return Math.abs(d.millisecondsAgo() + d.millisecondsFromNow()) <= 50; }, true],
   ["hours family returns a number", () => typeof D(2024, 0, 1).hoursSince(D(2023, 0, 1)) === "number", true],
   ["months family returns a number (semantics unpinned)", () => typeof D(2024, 0, 1).monthsSince(D(2023, 0, 1)) === "number", true],
   ["years family returns a number (semantics unpinned)", () => typeof D(2024, 0, 1).yearsSince(D(2023, 0, 1)) === "number", true],

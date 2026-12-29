@@ -1112,12 +1112,16 @@ static uint64_t round_to_d(int* pe, mpb_t* a, int e_offset, int rnd_mode)
         } else {
             prec = prec1;
         }
-        mpb_shr_round(a, e + e_offset - prec, rnd_mode);
-        m = mpb_get_u64(a);
-        m <<= (53 - prec);
-        if (m >= (uint64_t)1 << 53) {
-            m >>= 1;
-            e++;
+        if (prec < 0) {
+            m = 0;
+        } else {
+            mpb_shr_round(a, e + e_offset - prec, rnd_mode);
+            m = mpb_get_u64(a);
+            m <<= (53 - prec);
+            if (m >= (uint64_t)1 << 53) {
+                m >>= 1;
+                e++;
+            }
         }
     }
     *pe = e;
@@ -3162,7 +3166,6 @@ static BOOL js_dtoa_shortest10(uint64_t m, int e, uint64_t* pmant,
         f_m = (2 * m - ((uint64_t)1 << l)) << 10;
     }
 
-    D17 = 0;
     for (attempt = 0;; attempt++) {
         int alpha = 17 - E0, idx;
         grisu_u128 n, r, half;
@@ -3947,15 +3950,33 @@ static BOOL js_atod_fast(const char* str, const char** pnext, int flags,
 }
 #endif
 
-double js_atod(const char* str, const char** pnext, int radix, int flags,
-    JSATODTempMem* tmp_mem)
+#define DBIGNUM_LONG_DEC_MAX_DIGITS 768
+#if LIMB_BITS == 64
+#define DBIGNUM_LONG_LEN_MAX 86
+#else
+#define DBIGNUM_LONG_LEN_MAX 172
+#endif
+
+static double js_atod_core(const char* str, const char** pnext, int radix, int flags,
+    mpb_t* tmp0, int dec_max_digits);
+
+static no_inline double js_atod_dec_long(const char* str, const char** pnext, int flags)
 {
-    uint64_t* mptr = tmp_mem->mem;
+    uint64_t mem[(sizeof(mpb_t) + sizeof(limb_t) * DBIGNUM_LONG_LEN_MAX + sizeof(uint64_t) - 1) / sizeof(uint64_t)];
+    uint64_t* mptr = mem;
+    mpb_t* tmp0 = dtoa_malloc(&mptr, sizeof(mpb_t) + sizeof(limb_t) * DBIGNUM_LONG_LEN_MAX);
+    double dval = js_atod_core(str, pnext, 10, flags, tmp0, DBIGNUM_LONG_DEC_MAX_DIGITS);
+    dtoa_free(tmp0);
+    return dval;
+}
+
+static double js_atod_core(const char* str, const char** pnext, int radix, int flags,
+    mpb_t* tmp0, int dec_max_digits)
+{
     const char *p, *p_start;
     limb_t cur_limb, radix_base, extra_digits;
     int is_neg, digit_count, limb_digit_count, digits_per_limb, sep, radix1, radix_shift;
     int radix_bits, expn, e, max_digits, expn_offset, dot_pos, sig_pos, pos;
-    mpb_t* tmp0;
     double dval;
     BOOL is_bin_exp, is_zero, expn_overflow;
     uint64_t m, a;
@@ -3963,16 +3984,8 @@ double js_atod(const char* str, const char** pnext, int radix, int flags,
     uint64_t fast_m;
     int fast_ndig;
     BOOL fast_ok;
-
-    if (likely((radix == 0 || radix == 10) && !(flags & JS_ATOD_ACCEPT_UNDERSCORES))) {
-        double fast_d;
-        if (js_atod_fast(str, pnext, flags, &fast_d))
-            return fast_d;
-    }
 #endif
 
-    tmp0 = dtoa_malloc(&mptr, sizeof(mpb_t) + sizeof(limb_t) * DBIGNUM_LEN_MAX);
-    assert((mptr - tmp_mem->mem) <= sizeof(JSATODTempMem) / sizeof(mptr[0]));
     sep = (flags & JS_ATOD_ACCEPT_UNDERSCORES) ? '_' : 256;
 
     p = str;
@@ -4019,18 +4032,19 @@ double js_atod(const char* str, const char** pnext, int radix, int flags,
     }
     if (radix == 0)
         radix = 10;
+    if (radix < 2 || radix > JS_RADIX_MAX)
+        goto fail;
 
 #ifndef JS_ATOD_NO_FASTPATH
     fast_m = 0;
     fast_ndig = 0;
-    fast_ok = (radix == 10);
+    fast_ok = (radix == 10 && dec_max_digits == 0);
 #endif
 
     cur_limb = 0;
-    expn_offset = 0;
     digit_count = 0;
     limb_digit_count = 0;
-    max_digits = atod_max_digits_table[radix - 2];
+    max_digits = dec_max_digits ? dec_max_digits : atod_max_digits_table[radix - 2];
     digits_per_limb = digits_per_limb_table[radix - 2];
     radix_base = radix_base_table[radix - 2];
     radix_shift = ctz32(radix);
@@ -4103,11 +4117,17 @@ double js_atod(const char* str, const char** pnext, int radix, int flags,
             }
             digit_count++;
         } else {
+            if (unlikely(radix == 10 && dec_max_digits == 0 && c != 0))
+                return js_atod_dec_long(str, pnext, flags);
             extra_digits |= c;
         }
     }
     if (limb_digit_count != 0) {
         mpb_mul1_base(tmp0, pow_ui(radix, limb_digit_count), cur_limb);
+    }
+    if (dec_max_digits != 0 && extra_digits != 0) {
+        mpb_mul1_base(tmp0, 10, 1);
+        digit_count++;
     }
     if (digit_count == 0) {
         is_zero = TRUE;
@@ -4198,7 +4218,6 @@ double js_atod(const char* str, const char** pnext, int radix, int flags,
                     dval = -dval;
                 if (pnext)
                     *pnext = p;
-                dtoa_free(tmp0);
                 return dval;
             }
 #endif
@@ -4223,7 +4242,8 @@ double js_atod(const char* str, const char** pnext, int radix, int flags,
         } else if (e < -1073) {
             a = 0;
         } else if (e < -1021) {
-            a = m >> (-e - 1021);
+            int sh = -1021 - e;
+            a = (sh > 0 && sh < 64) ? (m >> sh) : 0;
         } else {
             a = ((uint64_t)(e + 1022) << 52) | (m & (((uint64_t)1 << 52) - 1));
         }
@@ -4234,9 +4254,28 @@ done:
 done1:
     if (pnext)
         *pnext = p;
-    dtoa_free(tmp0);
     return dval;
 fail:
     dval = DYN_NAN;
     goto done1;
+}
+
+double js_atod(const char* str, const char** pnext, int radix, int flags,
+    JSATODTempMem* tmp_mem)
+{
+    uint64_t* mptr = tmp_mem->mem;
+    mpb_t* tmp0;
+    double dval;
+#ifndef JS_ATOD_NO_FASTPATH
+    if (likely((radix == 0 || radix == 10) && !(flags & JS_ATOD_ACCEPT_UNDERSCORES))) {
+        double fast_d;
+        if (js_atod_fast(str, pnext, flags, &fast_d))
+            return fast_d;
+    }
+#endif
+    tmp0 = dtoa_malloc(&mptr, sizeof(mpb_t) + sizeof(limb_t) * DBIGNUM_LEN_MAX);
+    assert((mptr - tmp_mem->mem) <= sizeof(JSATODTempMem) / sizeof(mptr[0]));
+    dval = js_atod_core(str, pnext, radix, flags, tmp0, 0);
+    dtoa_free(tmp0);
+    return dval;
 }

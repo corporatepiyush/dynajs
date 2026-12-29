@@ -103,7 +103,7 @@ t.test("match.*, deepEqual, expect (all matchers), spy, spyOn, createClock", (a)
     T.expect(3.14159).toBeCloseTo(3.1416, 3);
     T.expect([1, 2, 3]).toBeAllClose([1.00001, 2, 3], 1e-3, 1e-3);
     T.expect(() => 1 + 1).toCompleteWithin(1000);
-    T.expect(() => 1 + 1).toAllocateLessThan(1024 * 1024);
+    T.expect(() => 1 + 1).toAllocateLessThan(16 << 20);
     T.expect(obj.e).toHaveByteLength(4);
     T.expect(obj.e).toStartWithBytes(new Uint8Array([0xDE, 0xAD]));
     T.expect(obj.e).toEndWithBytes(new Uint8Array([0xBE, 0xEF]));

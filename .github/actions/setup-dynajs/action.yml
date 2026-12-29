@@ -1,0 +1,235 @@
+name: Setup DynaJS Toolchain & Dependencies
+description: Install and cache compilers, libraries, and test runtimes for DynaJS on Linux and macOS.
+
+inputs:
+  mode:
+    description: "Setup profile: build, runtime, or full"
+    required: false
+    default: "full"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install Linux apt packages
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        PKGS="libzstd1 libbrotli1 liburing2 lz4 zip unzip dash gawk"
+        if [ "${{ inputs.mode }}" != "runtime" ]; then
+          PKGS="$PKGS openssl libzstd-dev libbrotli-dev liburing-dev zlib1g-dev pkg-config make perl binutils rsync file gdb"
+        fi
+        if [ "${{ inputs.mode }}" != "build" ]; then
+          PKGS="$PKGS redis-server postgresql postgresql-client openssh-client python3-pip time"
+        fi
+        if [ "${{ inputs.mode }}" = "full" ]; then
+          PKGS="$PKGS netcat-openbsd iproute2"
+        fi
+        sudo apt-get update -qq
+        # shellcheck disable=SC2086
+        sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $PKGS
+        if [ "${{ inputs.mode }}" != "build" ]; then
+          sudo systemctl stop postgresql redis-server 2>/dev/null || true
+          python3 -m pip install --break-system-packages --no-cache-dir -q PyYAML==6.0.3
+          for pgbin in /usr/lib/postgresql/*/bin; do
+            if [ -d "$pgbin" ]; then
+              echo "$pgbin" >> "$GITHUB_PATH"
+            fi
+          done
+        fi
+        if [ "${{ inputs.mode }}" = "full" ]; then
+          if ! [ -x /usr/local/bin/tsc ] && ! [ -x /usr/bin/tsc ]; then
+            mkdir -p "$HOME/.local/bin"
+            npm install -g --prefix "$HOME/.local" --silent typescript
+            sudo ln -sfn "$HOME/.local/bin/tsc" /usr/local/bin/tsc
+          fi
+        fi
+
+    - name: Cache Linux Homebrew bottle downloads
+      if: runner.os == 'Linux' && inputs.mode != 'runtime'
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/Homebrew
+        key: linux-brew-cache-v2-u26-${{ hashFiles('build.sh', 'docker/Dockerfile') }}
+        restore-keys: |
+          linux-brew-cache-v2-u26-
+
+    - name: Install Linux Clang/LLD/GCC via Homebrew
+      if: runner.os == 'Linux' && inputs.mode != 'runtime'
+      shell: bash
+      run: |
+        set -euo pipefail
+        BREW_BIN=""
+        if [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
+          BREW_BIN="/home/linuxbrew/.linuxbrew/bin/brew"
+        elif command -v brew >/dev/null 2>&1; then
+          BREW_BIN="$(command -v brew)"
+        else
+          mkdir -p "$HOME/.brew/Homebrew" "$HOME/.brew/bin"
+          git clone --depth=1 https://github.com/Homebrew/brew "$HOME/.brew/Homebrew"
+          ln -sfn "$HOME/.brew/Homebrew/bin/brew" "$HOME/.brew/bin/brew"
+          BREW_BIN="$HOME/.brew/bin/brew"
+        fi
+        export HOMEBREW_NO_AUTO_UPDATE=1
+        export HOMEBREW_NO_INSTALL_CLEANUP=1
+        export HOMEBREW_NO_ANALYTICS=1
+        eval "$("$BREW_BIN" shellenv)"
+        brew install --quiet llvm lld gcc binutils
+
+        LLVM_BIN="$(brew --prefix llvm)/bin"
+        LLD_BIN="$(brew --prefix lld)/bin"
+        GCC_BIN="$(brew --prefix gcc)/bin"
+        BINUTILS_BIN="$(brew --prefix binutils)/bin"
+        GCC_REAL="$(ls "$GCC_BIN"/gcc-[0-9]* 2>/dev/null | sort -t- -k2 -n | tail -1 || true)"
+        GXX_REAL="$(ls "$GCC_BIN"/g++-[0-9]* 2>/dev/null | sort -t- -k2 -n | tail -1 || true)"
+
+        mkdir -p "$HOME/.local/bin"
+        for tool in clang clang++ llvm-symbolizer llvm-profdata llvm-cov analyze-build; do
+          if [ -x "$LLVM_BIN/$tool" ]; then
+            ln -sfn "$LLVM_BIN/$tool" "$HOME/.local/bin/$tool"
+          fi
+        done
+        for tool in lld ld.lld; do
+          if [ -x "$LLD_BIN/$tool" ]; then
+            ln -sfn "$LLD_BIN/$tool" "$HOME/.local/bin/$tool"
+          fi
+        done
+        if [ -n "$GCC_REAL" ] && [ -x "$GCC_REAL" ]; then
+          ln -sfn "$GCC_REAL" "$HOME/.local/bin/gcc"
+        fi
+        if [ -n "$GXX_REAL" ] && [ -x "$GXX_REAL" ]; then
+          ln -sfn "$GXX_REAL" "$HOME/.local/bin/g++"
+        fi
+        for tool in ld ld.bfd as ar ranlib nm objdump readelf strip; do
+          if [ -x "$BINUTILS_BIN/$tool" ]; then
+            ln -sfn "$BINUTILS_BIN/$tool" "$HOME/.local/bin/$tool"
+          fi
+        done
+
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        echo "$LLVM_BIN" >> "$GITHUB_PATH"
+        echo "$BINUTILS_BIN" >> "$GITHUB_PATH"
+        echo "Installed Linux compilers:"
+        "$HOME/.local/bin/clang" --version | head -1
+        "$HOME/.local/bin/gcc" --version | head -1
+        "$HOME/.local/bin/ld" --version | head -1
+
+    - name: Cache Linux static SQLite & OpenSSL
+      if: runner.os == 'Linux' && inputs.mode != 'runtime'
+      id: linux-deps-cache
+      uses: actions/cache@v6
+      with:
+        path: ~/.local/dynajs-deps
+        key: linux-static-deps-v3-u26-${{ hashFiles('docker/build-sqlite.sh', 'install.sh', 'build.sh') }}
+
+    - name: Build Linux static SQLite & OpenSSL
+      if: runner.os == 'Linux' && inputs.mode != 'runtime'
+      shell: bash
+      run: |
+        set -euo pipefail
+        DEPS_PREFIX="$HOME/.local/dynajs-deps"
+        mkdir -p "$DEPS_PREFIX"
+        export PKG_CONFIG_PATH="$DEPS_PREFIX/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+        JOBS="$(nproc)"
+        SQLITE_MIN="$(awk -F= '/^DEP_SQLITE_MIN=/{print $2; exit}' build.sh)"
+        OPENSSL_VERSION="$(awk -F= '/^OPENSSL_VERSION=/{print $2; exit}' install.sh)"
+        OPENSSL_SHA256="$(awk -F= '/^OPENSSL_SHA256=/{print $2; exit}' install.sh)"
+        CC_BUILD="$(sh tools/cc-default.sh)"
+
+        if [ ! -f "$DEPS_PREFIX/lib/libsqlite3.a" ] || ! pkg-config --atleast-version="$SQLITE_MIN" sqlite3 2>/dev/null; then
+          TMP_SQ="$(mktemp -d)"
+          CC="$CC_BUILD" JOBS="$JOBS" WORK="$TMP_SQ" sh docker/build-sqlite.sh "$DEPS_PREFIX"
+          rm -rf "$TMP_SQ"
+        fi
+
+        # Always build pinned static OpenSSL (matching install.sh): Ubuntu 26.04's
+        # libssl-dev ships stripped libcrypto.so.3 (3.5.5) whose private ossl_ht_*
+        # symbols are invisible to ThreadSanitizer suppressions in tsan-workers.
+        OSSL_VER="$(pkg-config --modversion openssl 2>/dev/null || true)"
+        if [ ! -f "$DEPS_PREFIX/lib/libcrypto.a" ] || [ "$OSSL_VER" != "$OPENSSL_VERSION" ]; then
+          TMP_OSSL="$(mktemp -d)"
+          TGZ="openssl-$OPENSSL_VERSION.tar.gz"
+          URL="https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/$TGZ"
+          curl -fsSL -o "$TMP_OSSL/$TGZ" "$URL"
+          GOT="$(sha256sum "$TMP_OSSL/$TGZ" | awk '{print $1}')"
+          if [ "$GOT" != "$OPENSSL_SHA256" ]; then
+            echo "OpenSSL sha256 mismatch: $GOT != $OPENSSL_SHA256" >&2
+            exit 1
+          fi
+          tar -xzf "$TMP_OSSL/$TGZ" -C "$TMP_OSSL"
+          (
+            cd "$TMP_OSSL/openssl-$OPENSSL_VERSION"
+            CC="$CC_BUILD" ./Configure --prefix="$DEPS_PREFIX" --openssldir=/etc/ssl --libdir=lib no-shared no-tests >/dev/null
+            make -s -j"$JOBS"
+            make -s install_sw
+          )
+          rm -rf "$TMP_OSSL"
+        fi
+
+        echo "PKG_CONFIG_PATH=$PKG_CONFIG_PATH" >> "$GITHUB_ENV"
+        echo "SQLite:  $(pkg-config --modversion sqlite3)"
+        echo "OpenSSL: $(pkg-config --modversion openssl)"
+
+    - name: Cache macOS Homebrew bottle downloads
+      if: runner.os == 'macOS'
+      uses: actions/cache@v6
+      with:
+        path: ~/Library/Caches/Homebrew
+        key: macos15-brew-cache-v1-${{ inputs.mode }}-${{ hashFiles('build.sh', 'install.sh') }}
+        restore-keys: |
+          macos15-brew-cache-v1-
+
+    - name: Install macOS Homebrew packages & Python oracle
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        set -euo pipefail
+        export HOMEBREW_NO_AUTO_UPDATE=1
+        export HOMEBREW_NO_INSTALL_CLEANUP=1
+        export HOMEBREW_NO_ANALYTICS=1
+
+        PKGS="openssl@3.5 sqlite zstd bash dash gawk lz4"
+        if [ "${{ inputs.mode }}" != "runtime" ]; then
+          PKGS="$PKGS llvm lld gcc pkg-config coreutils"
+        fi
+        if [ "${{ inputs.mode }}" != "build" ]; then
+          PKGS="$PKGS redis"
+        fi
+        if [ "${{ inputs.mode }}" = "full" ]; then
+          PKGS="$PKGS typescript"
+        fi
+        # shellcheck disable=SC2086
+        brew install --quiet $PKGS
+
+        if [ "${{ inputs.mode }}" != "build" ]; then
+          PG_FORMULA=postgresql@17
+          if ! brew list --formula "$PG_FORMULA" >/dev/null 2>&1; then
+            brew install --quiet "$PG_FORMULA" || { PG_FORMULA=postgresql; brew install --quiet "$PG_FORMULA"; }
+          fi
+          PG_BIN="$(brew --prefix "$PG_FORMULA")/bin"
+          if [ -d "$PG_BIN" ]; then
+            echo "$PG_BIN" >> "$GITHUB_PATH"
+          fi
+          python3 -m pip install --break-system-packages --no-cache-dir -q PyYAML==6.0.3
+        fi
+
+        if [ "${{ inputs.mode }}" != "runtime" ]; then
+          LLVM_BIN="$(brew --prefix llvm)/bin"
+          LLD_BIN="$(brew --prefix lld)/bin"
+          echo "$LLVM_BIN" >> "$GITHUB_PATH"
+          echo "$LLD_BIN" >> "$GITHUB_PATH"
+        fi
+        echo "$(brew --prefix openssl@3.5)/bin" >> "$GITHUB_PATH"
+        echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+
+        OSSL_PC="$(brew --prefix openssl@3.5)/lib/pkgconfig"
+        SQ_PC="$(brew --prefix sqlite)/lib/pkgconfig"
+        ZSTD_PC="$(brew --prefix zstd)/lib/pkgconfig"
+        echo "PKG_CONFIG_PATH=$OSSL_PC:$SQ_PC:$ZSTD_PC${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+
+        if [ "${{ inputs.mode }}" != "runtime" ]; then
+          echo "Installed macOS compilers:"
+          "$(brew --prefix llvm)/bin/clang" --version | head -1
+          "$(sh tools/cc-gcc.sh)" --version | head -1
+        fi
+        /opt/homebrew/bin/bash --version | head -1

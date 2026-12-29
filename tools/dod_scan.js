@@ -34,21 +34,40 @@
 import * as file from "dyna:file";
 import * as sys from "dyna:sys";
 import { Command, ArgsError } from "dyna:args";
-import { Multiset as MmapMultiset, Graph } from "dyna:mmapds";
+import { Graph } from "dyna:mmapds";
 class Multiset {
-    constructor() { this._m = new MmapMultiset(); }
-    add(k, n = 1) { return this._m.add(String(k), n); }
-    remove(k, n = 1) { return this._m.remove(String(k), n); }
-    count(k) { return this._m.count(String(k)); }
+    constructor() { this._m = new Map(); this._total = 0; }
+    add(k, n = 1) {
+        const key = String(k), d = Number(n) || 0;
+        if (d <= 0) return this._m.get(key) || 0;
+        const next = (this._m.get(key) || 0) + d;
+        this._m.set(key, next);
+        this._total += d;
+        return next;
+    }
+    remove(k, n = 1) {
+        const key = String(k), cur = this._m.get(key) || 0, d = Number(n) || 0;
+        if (!cur || d <= 0) return cur;
+        const next = cur > d ? cur - d : 0;
+        this._total -= cur - next;
+        if (next) this._m.set(key, next); else this._m.delete(key);
+        return next;
+    }
+    count(k) { return this._m.get(String(k)) || 0; }
     has(k) { return this._m.has(String(k)); }
-    delete(k) { return this._m.delete(String(k)); }
-    clear() { this._m.clear(); }
+    delete(k) {
+        const key = String(k), cur = this._m.get(key);
+        if (cur === undefined) return false;
+        this._total -= cur;
+        return this._m.delete(key);
+    }
+    clear() { this._m.clear(); this._total = 0; }
     get size() { return this._m.size; }
-    get totalSize() { return this._m.totalSize; }
-    elementSet() { return this._m.elementSet(); }
-    entrySet() { return this._m.entrySet(); }
-    entries() { return this._m.entrySet(); }
-    [Symbol.iterator]() { return this._m.entrySet()[Symbol.iterator](); }
+    get totalSize() { return this._total; }
+    elementSet() { return [...this._m.keys()]; }
+    entrySet() { return [...this._m.entries()]; }
+    entries() { return [...this._m.entries()]; }
+    [Symbol.iterator]() { return this._m.entries(); }
 }
 import { f64Sum } from "dyna:simd";
 import { pmap } from "dyna:async";

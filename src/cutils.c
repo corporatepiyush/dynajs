@@ -82,12 +82,12 @@ int dbuf_claim(DynBuf* s, size_t len)
 {
     size_t new_size, size;
     uint8_t* new_buf;
+    if (s->error)
+        return -1;
     new_size = s->size + len;
     if (new_size < len)
         return -1;
     if (new_size > s->allocated_size) {
-        if (s->error)
-            return -1;
         size = s->allocated_size + (s->allocated_size / 2);
         if (size < s->allocated_size)
             return -1;

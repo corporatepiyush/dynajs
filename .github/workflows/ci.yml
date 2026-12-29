@@ -1,0 +1,1155 @@
+name: CI Full Gate
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      full_gate:
+        description: "Force full CI gate (ignore affected-module scoping)"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+# CI-only memory-peak exclusions (all suites still run locally via tests/suites.sh,
+# tests/ctest/run.sh, and tools/static-checks.js):
+# - JS (>= 450 MB RSS): hostile JS-heap worst-case fuzzing, intentional flatten/string
+#   budget exhaustion, 64 MiB preloaded/copied docdb & mmapds partition stress.
+# - C (*-switch, 1.24 GB Clang RSS): monolithic switch-interpreter ASan+UBSan compile of
+#   src/dynajs.c (tailcall counterparts still run in CI).
+# - Static: full-src codegraph (2.53 GB RSS) replaced in CI by cg-graph.js --selftest.
+# - ASan quarantine_size_mb=32: cuts ASan C-test RSS ~4.8x (e.g. 788 MB -> 164 MB)
+#   while keeping 100% of ASan/UBSan/LSan checks enabled.
+env:
+  CI_ASAN_OPTIONS: "quarantine_size_mb=32"
+  CI_EXCLUDE_HIGH_MEM_JS: "tests/anything/test_anything_global_part12_parametric_worst_case\\.js|tests/core/test_core_builtin_json_audit_budget_2\\.js|tests/core/test_core_builtin_array_ext_pentest\\.js|tests/core/test_audit_budget_1\\.js|tests/docdb/test_docdb_standalone_engines_stress\\.js|tests/mmapds/test_mmapds_wave5_search_ast_parametric\\.js"
+  CI_EXCLUDE_HIGH_MEM_CTEST: "test-bc-operands-switch|test-native-borrow-switch|test-fiber-stack-switch|test-native-interrupt-boundary-switch|test-presize-oom-switch"
+
+jobs:
+  plan:
+    name: Compute Dynamic CI Scope
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+      reason: ${{ steps.scope.outputs.reason }}
+      direct_modules: ${{ steps.scope.outputs.direct_modules }}
+      affected_modules: ${{ steps.scope.outputs.affected_modules }}
+      run_build: ${{ steps.scope.outputs.run_build }}
+      run_gcc: ${{ steps.scope.outputs.run_gcc }}
+      run_musl: ${{ steps.scope.outputs.run_musl }}
+      run_uring: ${{ steps.scope.outputs.run_uring }}
+      has_js: ${{ steps.scope.outputs.has_js }}
+      has_ctest: ${{ steps.scope.outputs.has_ctest }}
+      has_san: ${{ steps.scope.outputs.has_san }}
+      has_probes: ${{ steps.scope.outputs.has_probes }}
+      has_blackbox: ${{ steps.scope.outputs.has_blackbox }}
+      has_asan_smoke: ${{ steps.scope.outputs.has_asan_smoke }}
+      asan_smoke_modules: ${{ steps.scope.outputs.asan_smoke_modules }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Verify affected-module planner & module-deps.csv
+        shell: bash
+        run: |
+          set -euo pipefail
+          node tools/ci-affected.js --selftest
+          node tools/ci-affected.js --check-csv
+
+      - name: Compute affected modules and test subsets
+        id: scope
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF_NAME: ${{ github.base_ref }}
+          FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          DISPATCH_FULL: ${{ inputs.full_gate }}
+        run: |
+          set -euo pipefail
+          ARGS=(--plan-dir .ci-plan --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY")
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$FULL_LABEL" != "true" ]; then
+            git fetch --no-tags --depth=1 origin "$BASE_REF_NAME" 2>/dev/null || true
+            ARGS+=(--base "origin/$BASE_REF_NAME" --head HEAD)
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$DISPATCH_FULL" = "false" ]; then
+            git fetch --no-tags --depth=1 origin master 2>/dev/null || true
+            ARGS+=(--base "origin/master" --head HEAD)
+          else
+            ARGS+=(--full)
+          fi
+          node tools/ci-affected.js "${ARGS[@]}"
+
+      - name: Upload dynamic CI plan artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-plan
+          retention-days: 3
+          include-hidden-files: true
+          if-no-files-found: error
+          path: .ci-plan/
+
+  docs-check:
+    name: Docs-Only Validation
+    needs: [plan]
+    if: needs.plan.outputs.mode == 'docs_only'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run doc lint and dependency CSV check
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh tools/doc-lint.sh
+          node tools/ci-affected.js --check-csv
+
+  test-data:
+    name: Fetch & Verify Test Corpus
+    needs: [plan]
+    if: needs.plan.outputs.run_build == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Restore cached test corpus
+        id: corpus-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            tests/corpus
+            tests/crypto/blake3_official_vectors.json
+            third_party/ui
+          key: ci-test-data-v3-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt', 'tools/fetch-ui-deps.sh') }}
+
+      - name: Set up Python 3.14 for reference vector generators
+        if: steps.corpus-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Fetch and generate all tests/ corpus, UI deps, and reference vectors
+        if: steps.corpus-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tools/fetch-ui-deps.sh
+          python3 -m venv .venv-ref
+          .venv-ref/bin/pip install --no-cache-dir -q -r tests/ref/requirements.txt
+          mkdir -p tmp_audit/noderef
+          (cd tmp_audit/noderef && npm init -y >/dev/null 2>&1 && npm install --silent semver@7.7.2)
+
+          bad=0
+          while IFS=$'\t' read -r path hash src; do
+            case "$path" in
+              tests/*) ;;
+              *) continue ;;
+            esac
+            mkdir -p "$(dirname "$path")"
+            case "$src" in
+              url:*)
+                url="${src#url:}"
+                curl -fsSL --retry 3 -o "$path.part" "$url"
+                got="$(sha256sum "$path.part" | awk '{print $1}')"
+                if [ "$hash" != "-" ] && [ "$got" != "$hash" ]; then
+                  echo "FAIL: sha256 mismatch for $path ($got != $hash)" >&2
+                  rm -f "$path.part"
+                  bad=1
+                  continue
+                fi
+                mv "$path.part" "$path"
+                echo "fetched $path"
+                ;;
+              gen:*)
+                cmd="${src#gen:}"
+                sh -c "$cmd" > "$path.part"
+                got="$(sha256sum "$path.part" | awk '{print $1}')"
+                if [ "$hash" != "-" ] && [ "$got" != "$hash" ]; then
+                  echo "WARN: $path generated sha $got != manifest $hash"
+                fi
+                mv "$path.part" "$path"
+                echo "generated $path"
+                ;;
+              run:*)
+                cmd="${src#run:}"
+                sh -c "$cmd"
+                echo "ran $cmd -> $path"
+                ;;
+            esac
+          done < <(tail -n +2 tests/test-data.tsv)
+          rm -rf tmp_audit .venv-ref
+          [ "$bad" -eq 0 ]
+
+  # ---------------------------------------------------------------------------
+  # Linux full-gate pipeline (decoupled from macOS runner scheduling)
+  # ---------------------------------------------------------------------------
+  build-linux:
+    name: Build & Hardening (linux)
+    needs: [plan]
+    if: needs.plan.outputs.run_build == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: build
+
+      - name: Check dependency pins
+        run: sh tools/check-dep-pins.sh
+
+      - name: Build release (Clang), ASan+UBSan, and core tier
+        shell: bash
+        env:
+          WERROR: "0"
+        run: |
+          set -euo pipefail
+          rm -rf .agent-work
+          ./build.sh release
+          ./dynajs tools/static-checks.js --only hardening --fresh
+          bash tools/check-help-flags.sh ./dynajs
+          bash tools/check-binary-deps.sh ./dynajs
+          mkdir -p .agent-work
+          tests/ctest/run.sh so
+          ./build.sh san
+          ./build.sh core
+          rm -rf .agent-work
+
+      - name: Upload built binaries and metadata
+        uses: actions/upload-artifact@v7
+        with:
+          name: dynajs-bin-linux
+          retention-days: 3
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            dynajs
+            dynajs-core
+            tests/bjson.so
+            tests/park_sweep.so
+            .obj/release/flags.env
+            .obj/release/rules.mk
+            .obj/release/objs.list
+            .obj/release/.sig
+            .obj-san/dynajs
+            .obj-san/rules.mk
+
+      - name: Cache release object files for downstream jobs
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            .obj/release
+            .obj/repl_src.inc
+            libdynajs.a
+          key: ci-obj-rel-v1-linux-${{ github.sha }}-${{ github.run_id }}
+
+      - name: Cache ASan+UBSan object files for downstream jobs
+        uses: actions/cache/save@v6
+        with:
+          path: .obj-san
+          key: ci-obj-san-v1-linux-${{ github.sha }}-${{ github.run_id }}
+
+  gcc-linux:
+    name: GCC Latest Build & Black-Box Gate (linux)
+    needs: [plan, test-data]
+    if: needs.plan.outputs.run_gcc == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: full
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-plan
+          path: .ci-plan
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            tests/corpus
+            tests/crypto/blake3_official_vectors.json
+            third_party/ui
+          key: ci-test-data-v3-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt', 'tools/fetch-ui-deps.sh') }}
+          fail-on-cache-miss: true
+
+      - name: Build with latest GCC and run black-box suites
+        shell: bash
+        env:
+          WERROR: "0"
+          DYNA_COMPAT_ONLY: "1"
+          PLAN_MODE: ${{ needs.plan.outputs.mode }}
+        run: |
+          set -euo pipefail
+          mkdir -p .agent-work
+          bash tests/gen_ca_bundle.sh
+          ./build.sh gcc
+          if [ "$PLAN_MODE" = "full" ]; then
+            sh tests/blackbox/run.sh .obj-gcc/dynajs
+          elif [ -s .ci-plan/blackbox_suites.txt ]; then
+            while IFS= read -r b; do
+              [ -n "$b" ] || continue
+              sh tests/blackbox/run.sh .obj-gcc/dynajs "$(basename "$b" .js)"
+            done < .ci-plan/blackbox_suites.txt
+          else
+            sh tests/blackbox/run.sh .obj-gcc/dynajs bb_globals
+          fi
+
+  static-and-analyzers-linux:
+    name: Static Gates & Analyzers (linux)
+    needs: [plan, build-linux, test-data]
+    if: needs.plan.outputs.run_build == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: full
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-plan
+          path: .ci-plan
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: dynajs-bin-linux
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            tests/corpus
+            tests/crypto/blake3_official_vectors.json
+            third_party/ui
+          key: ci-test-data-v3-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt', 'tools/fetch-ui-deps.sh') }}
+          fail-on-cache-miss: true
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            .obj/release
+            .obj/repl_src.inc
+            libdynajs.a
+          key: ci-obj-rel-v1-linux-${{ github.sha }}-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      - name: Restore execute bits, mtimes, & host CA bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -a
+          mkdir -p .agent-work
+          chmod +x ./dynajs ./dynajs-core .obj-san/dynajs tests/bjson.so tests/park_sweep.so
+          find .obj/release -name '*.o' -exec touch {} + 2>/dev/null || true
+          for p in libdynajs.a ./dynajs ./dynajs-core .obj-san/dynajs; do [ -f "$p" ] && touch "$p"; done
+          bash tests/gen_ca_bundle.sh
+
+      - name: Run doc lint, runner selftest, and black-box contract suites
+        shell: bash
+        env:
+          DYNA_COMPAT_ONLY: "1"
+          PLAN_MODE: ${{ needs.plan.outputs.mode }}
+        run: |
+          set -euo pipefail
+          sh tools/doc-lint.sh
+          ./dynajs tools/ci-affected.js --selftest
+          ./dynajs tools/ci-affected.js --check-csv
+          if [ "$PLAN_MODE" = "full" ]; then
+            bash tests/runner-selftest/run.sh
+            sh tests/blackbox/run.sh ./dynajs
+          elif [ -s .ci-plan/blackbox_suites.txt ]; then
+            while IFS= read -r b; do
+              [ -n "$b" ] || continue
+              sh tests/blackbox/run.sh ./dynajs "$(basename "$b" .js)"
+            done < .ci-plan/blackbox_suites.txt
+          else
+            echo "Scoped run: no affected black-box suites; runner-selftest runs on full/infra PRs."
+          fi
+
+      - name: Run cross-platform static checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Full-src codegraph peaks at 2.53 GB RSS (cg-q-ast-store loads all 8 store chunks across
+          # parallel query workers); run its lightweight --selftest in CI and full codegraph locally.
+          CHECKS="dts-bundle,dts-bundle-selftest,dts-tsc,no-comments,script-usage,script-usage-selftest,error-identifiers,error-identifiers-selftest,generated,generated-selftest,readme-examples,readme-examples-selftest,defects-selftest,repo-rules-selftest,fuzz-selftest,harden-selftest,bench-smoke-selftest,cparse-selftest,android-smoke-selftest,hardening"
+          ./dynajs tools/static-checks.js --only "$CHECKS" --fresh
+          ./dynajs tools/codegraph/cg-graph.js --selftest -o .agent-work/codegraph/gate-selftest
+
+      - name: Run strict PR-diff C gates (Clang/GCC -Werror, analyzers, CTU, DoD, sweep)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_REF="origin/${{ github.base_ref }}"
+          git fetch --no-tags --depth=1 origin "${{ github.base_ref }}" 2>/dev/null || true
+          mapfile -t CHANGED_C < <(git diff --name-only --diff-filter=ACM "$BASE_REF"...HEAD -- 'src/*.c' 'src/**/*.c' | grep -v '\.inc\.c$' | grep -v '^src/fuzz/' || true)
+          if [ "${#CHANGED_C[@]}" -eq 0 ]; then
+            echo "No non-fuzz C files changed in this PR; skipping PR-diff C gates."
+            exit 0
+          fi
+          echo "Strict PR-diff C gates on ${#CHANGED_C[@]} file(s): ${CHANGED_C[*]}"
+          ./dynajs tools/dod_scan.js scan "${CHANGED_C[@]}"
+          CSV="$(IFS=,; echo "${CHANGED_C[*]}")"
+          ./dynajs tools/sweep.js --files "$CSV"
+
+          BUILT_C=()
+          for f in "${CHANGED_C[@]}"; do
+            if grep -qF ": $f" .obj/release/rules.mk; then
+              BUILT_C+=("$f")
+            else
+              echo "  note: $f is not part of the default release object list (e.g. optional/platform backend); skipping default-build analyzer/CTU"
+            fi
+          done
+          if [ "${#BUILT_C[@]}" -eq 0 ]; then
+            exit 0
+          fi
+          WERROR=0 sh tools/gcc-analyzer.sh "${BUILT_C[@]}"
+          dash tools/analyze.sh both "${BUILT_C[@]}"
+          dash tools/clang-ctu.sh "${BUILT_C[@]}"
+
+          for f in "${BUILT_C[@]}"; do
+            for rules in .obj/release/rules.mk .obj/analyzer/rules.mk; do
+              [ -f "$rules" ] || continue
+              cmd="$(gawk -v f="$f" 'index($0, ": " f) && /^\.obj[^:]*\.o:/ { getline; getline; getline; sub(/^[\t ]*@/, ""); print; exit }' "$rules")"
+              [ -n "$cmd" ] || continue
+              cmd="$(printf '%s' "$cmd" | gawk -v f="$f" '{ gsub(/-Wno-error/, ""); gsub(/-fanalyzer/, ""); gsub(/-MMD -MP -MF [^ ]+/, ""); gsub(/\$@/, "/dev/null"); gsub(/\$</, f); print }')"
+              echo "  strict -Werror ($rules): $f"
+              eval "$cmd -Werror"
+            done
+          done
+
+  js-tests-linux:
+    name: JS Suites (linux, shard ${{ matrix.shard }}/4)
+    needs: [plan, build-linux, test-data]
+    if: needs.plan.outputs.has_js == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: runtime
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-plan
+          path: .ci-plan
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: dynajs-bin-linux
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            tests/corpus
+            tests/crypto/blake3_official_vectors.json
+            third_party/ui
+          key: ci-test-data-v3-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt', 'tools/fetch-ui-deps.sh') }}
+          fail-on-cache-miss: true
+
+      - name: Run JS test shard ${{ matrix.shard }}/4
+        shell: bash
+        env:
+          DYNA_COMPAT_ONLY: "1"
+          DYNA_TEST_SERVICES_REQUIRED: "1"
+          RUN_SUITE_DB_SLOTS: "4"
+        run: |
+          set -euo pipefail
+          mkdir -p .obj .agent-work
+          chmod +x ./dynajs ./dynajs-core tests/bjson.so tests/park_sweep.so
+          bash tests/gen_ca_bundle.sh
+          mapfile -t SHARD_SUITES < <((grep -vxE "$CI_EXCLUDE_HIGH_MEM_JS" .ci-plan/js_suites.txt || true) | awk -v i="${{ matrix.shard }}" -v n="4" '(NR - 1) % n == i')
+          if [ "${#SHARD_SUITES[@]}" -eq 0 ]; then
+            echo "0 JS suites assigned to linux shard ${{ matrix.shard }}/4 (scoped run); passing cleanly."
+            exit 0
+          fi
+          echo "Running ${#SHARD_SUITES[@]} JS suites on linux (shard ${{ matrix.shard }}/4)"
+          tools/run-tests-parallel.sh "${SHARD_SUITES[@]}"
+
+  c-tests-linux:
+    name: C Unit & TSan Suites (linux, shard ${{ matrix.shard }}/3)
+    needs: [plan, build-linux, test-data]
+    if: needs.plan.outputs.has_ctest == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: full
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-plan
+          path: .ci-plan
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: dynajs-bin-linux
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            tests/corpus
+            tests/crypto/blake3_official_vectors.json
+            third_party/ui
+          key: ci-test-data-v3-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt', 'tools/fetch-ui-deps.sh') }}
+          fail-on-cache-miss: true
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            .obj/release
+            .obj/repl_src.inc
+            libdynajs.a
+          key: ci-obj-rel-v1-linux-${{ github.sha }}-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      - name: Run C test shard ${{ matrix.shard }}/3
+        shell: bash
+        env:
+          DYNA_COMPAT_ONLY: "1"
+          URING_NATIVE: "1"
+          CTEST_UNITS: "0"
+          CTEST_KEY_V2: ""
+          ASAN_OPTIONS: ${{ env.CI_ASAN_OPTIONS }}
+        run: |
+          set -euo pipefail
+          uname -a
+          mkdir -p .agent-work
+          chmod +x ./dynajs ./dynajs-core .obj-san/dynajs tests/bjson.so tests/park_sweep.so
+          find .obj/release -name '*.o' -exec touch {} + 2>/dev/null || true
+          for p in libdynajs.a ./dynajs ./dynajs-core .obj-san/dynajs; do [ -f "$p" ] && touch "$p"; done
+          bash tests/gen_ca_bundle.sh
+          NCPU="$(nproc)"
+          mapfile -t SHARD_CTESTS < <((grep -vxE "$CI_EXCLUDE_HIGH_MEM_CTEST" .ci-plan/ctest_targets.txt || true) | awk -v i="${{ matrix.shard }}" -v n="3" '(NR - 1) % n == i')
+          if [ "${#SHARD_CTESTS[@]}" -eq 0 ]; then
+            echo "0 C targets assigned to linux shard ${{ matrix.shard }}/3 (scoped run); passing cleanly."
+            exit 0
+          fi
+          echo "Running ${#SHARD_CTESTS[@]} C test targets on linux (shard ${{ matrix.shard }}/3, P=$NCPU)"
+          rc=0
+          P="$NCPU" tests/ctest/run.sh "${SHARD_CTESTS[@]}" || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            for f in .obj/ctest/*.log; do
+              [ -f "$f" ] || continue
+              if grep -qE "END .* FAIL" "$f" 2>/dev/null; then
+                echo "=== FAIL LOG: $f ==="
+                tail -n 60 "$f"
+              fi
+            done
+          fi
+          exit "$rc"
+
+  san-and-probes-linux:
+    name: ASan+UBSan & OOM/Interrupt Probes (linux)
+    needs: [plan, build-linux, test-data]
+    if: needs.plan.outputs.has_san == 'true' || needs.plan.outputs.has_probes == 'true' || needs.plan.outputs.has_asan_smoke == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: full
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-plan
+          path: .ci-plan
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: dynajs-bin-linux
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            tests/corpus
+            tests/crypto/blake3_official_vectors.json
+            third_party/ui
+          key: ci-test-data-v3-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt', 'tools/fetch-ui-deps.sh') }}
+          fail-on-cache-miss: true
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            .obj/release
+            .obj/repl_src.inc
+            libdynajs.a
+          key: ci-obj-rel-v1-linux-${{ github.sha }}-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: .obj-san
+          key: ci-obj-san-v1-linux-${{ github.sha }}-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      - name: Run ASan+UBSan C targets, OOM/interrupt probes, and ASan JS smoke
+        shell: bash
+        env:
+          DYNA_COMPAT_ONLY: "1"
+          CTEST_UNITS: "0"
+          CTEST_KEY_V2: ""
+          ASAN_OPTIONS: ${{ env.CI_ASAN_OPTIONS }}
+          PLAN_MODE: ${{ needs.plan.outputs.mode }}
+          ASAN_SMOKE_MODULES: ${{ needs.plan.outputs.asan_smoke_modules }}
+        run: |
+          set -euo pipefail
+          uname -a
+          mkdir -p .agent-work
+          chmod +x ./dynajs ./dynajs-core .obj-san/dynajs tests/bjson.so tests/park_sweep.so
+          find .obj/release .obj-san -name '*.o' -exec touch {} + 2>/dev/null || true
+          for p in libdynajs.a ./dynajs ./dynajs-core .obj-san/dynajs; do [ -f "$p" ] && touch "$p"; done
+          bash tests/gen_ca_bundle.sh
+          NCPU="$(nproc)"
+
+          dump_fail_logs() {
+            for f in .obj/ctest/*.log; do
+              [ -f "$f" ] || continue
+              if grep -qE "END .* FAIL" "$f" 2>/dev/null; then
+                echo "=== FAIL LOG: $f ==="
+                tail -n 60 "$f"
+              fi
+            done
+          }
+
+          echo "=== 1. SAN_TARGETS under tests/ctest/run.sh --san ==="
+          mapfile -t SAN_LIST < <(grep . .ci-plan/san_targets.txt || true)
+          if [ "${#SAN_LIST[@]}" -gt 0 ]; then
+            P="$NCPU" tests/ctest/run.sh --san "${SAN_LIST[@]}" || { dump_fail_logs; exit 1; }
+          else
+            echo "0 SAN_TARGETS affected (scoped run)."
+          fi
+
+          echo "=== 2. OOM & interrupt sweep probes ==="
+          mapfile -t PROBE_LIST < <(grep -vxE "$CI_EXCLUDE_HIGH_MEM_CTEST" .ci-plan/probe_targets.txt | grep . || true)
+          if [ "${#PROBE_LIST[@]}" -gt 0 ]; then
+            P="$NCPU" tests/ctest/run.sh "${PROBE_LIST[@]}" || { dump_fail_logs; exit 1; }
+          else
+            echo "0 OOM/interrupt probes affected (scoped run)."
+          fi
+
+          echo "=== 3. ASan+UBSan JS smoke ==="
+          if [ "$PLAN_MODE" = "full" ]; then
+            MODS="$(find tests -mindepth 2 -maxdepth 2 -name 'test_*.js' | cut -d/ -f2 | sort -u | grep -vxE 'lib|ctest|ref|corpus|interop|blackbox|agent|sdl|ui|raylib|uring' | paste -sd, -)"
+          else
+            MODS="$ASAN_SMOKE_MODULES"
+          fi
+          if [ -n "$MODS" ]; then
+            ./dynajs tools/asan-js-smoke.js --bin .obj-san/dynajs --timeout 90 --jobs "$NCPU" --filter "$MODS"
+          else
+            echo "0 ASan JS smoke module directories affected (scoped run)."
+          fi
+
+  linux-uring:
+    name: Linux io_uring Backend Gate
+    needs: [plan, test-data]
+    if: needs.plan.outputs.run_uring == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: full
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-plan
+          path: .ci-plan
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            tests/corpus
+            tests/crypto/blake3_official_vectors.json
+            third_party/ui
+          key: ci-test-data-v3-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt', 'tools/fetch-ui-deps.sh') }}
+          fail-on-cache-miss: true
+
+      - name: Build with IO_URING=1 and run io_uring + I/O suites
+        shell: bash
+        env:
+          WERROR: "0"
+          IO_URING: "1"
+          URING_NATIVE: "1"
+          CTEST_UNITS: "0"
+          CTEST_KEY_V2: ""
+          DYNA_COMPAT_ONLY: "1"
+          DYNA_TEST_SERVICES_REQUIRED: "1"
+          RUN_SUITE_DB_SLOTS: "4"
+          ASAN_OPTIONS: ${{ env.CI_ASAN_OPTIONS }}
+          PLAN_MODE: ${{ needs.plan.outputs.mode }}
+        run: |
+          set -euo pipefail
+          uname -a
+          rm -rf .agent-work
+          bash tests/gen_ca_bundle.sh
+          ./build.sh release
+          mkdir -p .agent-work
+          tests/ctest/run.sh so
+          if [ "$PLAN_MODE" = "full" ]; then
+            mapfile -t IO_SUITES < <(
+              printf '%s\n' tests/uring/test_uring_disk.js tests/uring/test_uring_memlock.js tests/uring/test_uring_read_file_bytes.js tests/uring/test_uring_modules_e2e.js
+              tests/suites.sh \
+                tests/net tests/http tests/scrape tests/tls tests/oauth2 tests/sys \
+                tests/file tests/pty tests/dns tests/grpc tests/proxy tests/webrtc \
+                tests/sqlite tests/jobqueue tests/redis tests/postgres \
+                tests/ssh tests/sftp tests/wireguard tests/smtp tests/imap tests/pop3 \
+                tests/ftp tests/mqtt tests/nats tests/smpp \
+                tests/bytes tests/encoding tests/crypto
+            )
+          else
+            mapfile -t IO_SUITES < <(
+              printf '%s\n' tests/uring/test_uring_disk.js tests/uring/test_uring_memlock.js tests/uring/test_uring_read_file_bytes.js tests/uring/test_uring_modules_e2e.js
+              grep -vxE "$CI_EXCLUDE_HIGH_MEM_JS" .ci-plan/js_suites.txt | grep . || true
+            )
+          fi
+          tools/run-tests-parallel.sh "${IO_SUITES[@]}"
+          NCPU="$(nproc)"
+          P="$NCPU" tests/ctest/run.sh \
+            test-aio-tls test-io-reactor test-aio-echo test-aio-udp-mmsg \
+            test-aio-sendfile-busy test-aio-disk test-aio-connect-offload test-aio-cpu-offload \
+            test-uring-taskrun test-uring-one-enter test-uring-tick \
+            test-uring-sendfile test-uring-connect-offload test-uring-held \
+            test-webrtc-media-e2e
+
+  linux-musl:
+    name: Linux Alpine musl Portability Gate
+    needs: [plan, test-data]
+    if: needs.plan.outputs.run_musl == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-plan
+          path: .ci-plan
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            tests/corpus
+            tests/crypto/blake3_official_vectors.json
+            third_party/ui
+          key: ci-test-data-v3-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt', 'tools/fetch-ui-deps.sh') }}
+          fail-on-cache-miss: true
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build cached Alpine musl toolchain image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: deps-musl
+          load: true
+          tags: dynajs:deps-musl
+          cache-from: type=gha,scope=musl
+          cache-to: type=gha,mode=max,scope=musl
+
+      - name: Build and test DynaJS under Alpine musl libc
+        shell: bash
+        env:
+          PLAN_MODE: ${{ needs.plan.outputs.mode }}
+        run: |
+          set -euo pipefail
+          bash tests/gen_ca_bundle.sh
+          JOBS="$(nproc)"
+          docker run --rm --init \
+            -e "J=$JOBS" -e "DYNA_COMPAT_ONLY=1" -e "DYNA_TEST_SERVICES_REQUIRED=" \
+            -e "CI_EXCLUDE_HIGH_MEM_JS=$CI_EXCLUDE_HIGH_MEM_JS" \
+            -e "PLAN_MODE=$PLAN_MODE" \
+            -v "$PWD:/work" -w /work dynajs:deps-musl bash -ceu '
+              ulimit -c 0 || true
+              rm -rf .agent-work
+              CC=clang WERROR=0 EXTRA_CFLAGS="-Doff64_t=off_t" ./build.sh release
+              mkdir -p .agent-work
+              tests/ctest/run.sh so
+              if [ "$PLAN_MODE" = "full" ]; then
+                sh tests/blackbox/run.sh ./dynajs
+                mapfile -t MUSL_SUITES < <(tests/suites.sh tests/core tests/posix tests/jobqueue tests/sqlite tests/http tests/crypto tests/tls tests/compress tests/yaml tests/json | grep -vxE "$CI_EXCLUDE_HIGH_MEM_JS")
+              else
+                if [ -s .ci-plan/blackbox_suites.txt ]; then
+                  while IFS= read -r b; do
+                    [ -n "$b" ] || continue
+                    sh tests/blackbox/run.sh ./dynajs "$(basename "$b" .js)"
+                  done < .ci-plan/blackbox_suites.txt
+                else
+                  sh tests/blackbox/run.sh ./dynajs bb_globals
+                fi
+                mapfile -t MUSL_SUITES < <(grep -vxE "$CI_EXCLUDE_HIGH_MEM_JS" .ci-plan/js_suites.txt | grep -vE "^tests/(postgres|redis|mysql|ssh|sftp)/" | grep . || true)
+              fi
+              if [ "${#MUSL_SUITES[@]}" -gt 0 ]; then
+                DEV_JOBS="$J" tools/run-tests-parallel.sh "${MUSL_SUITES[@]}"
+              fi
+            '
+
+  # ---------------------------------------------------------------------------
+  # macOS arm64 full-gate pipeline (single macos-15 runner acquisition: runs
+  # every build, hardening, GCC, static/analyzer, ASan+UBSan, JS, and C/TSan
+  # gate without inter-job queue waits or redundant Homebrew/object-cache cycles)
+  # ---------------------------------------------------------------------------
+  macos-full-gate:
+    name: Full Gate (macos arm64)
+    needs: [plan, test-data]
+    if: needs.plan.outputs.run_build == 'true'
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: ./.github/actions/setup-dynajs
+        with:
+          mode: full
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ci-plan
+          path: .ci-plan
+
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            tests/corpus
+            tests/crypto/blake3_official_vectors.json
+            third_party/ui
+          key: ci-test-data-v3-${{ hashFiles('tests/test-data.tsv', 'tests/ref/requirements.txt', 'tools/fetch-ui-deps.sh') }}
+          fail-on-cache-miss: true
+
+      - name: 1. Check dependency pins
+        run: sh tools/check-dep-pins.sh
+
+      - name: 2. Build release (Clang -Werror), ASan+UBSan, core tier, & hardening
+        shell: bash
+        env:
+          WERROR: "1"
+        run: |
+          set -euo pipefail
+          uname -a
+          rm -rf .agent-work
+          ./build.sh release
+          ./dynajs tools/static-checks.js --only hardening --fresh
+          bash tools/check-help-flags.sh ./dynajs
+          bash tools/check-binary-deps.sh ./dynajs
+          mkdir -p .agent-work
+          bash tests/gen_ca_bundle.sh
+          tests/ctest/run.sh so
+          ./build.sh san
+          ./build.sh core
+
+      - name: 3. Doc lint, runner selftest, and black-box contract suites
+        shell: bash
+        env:
+          DYNA_COMPAT_ONLY: "1"
+          PLAN_MODE: ${{ needs.plan.outputs.mode }}
+        run: |
+          set -euo pipefail
+          sh tools/doc-lint.sh
+          ./dynajs tools/ci-affected.js --selftest
+          ./dynajs tools/ci-affected.js --check-csv
+          if [ "$PLAN_MODE" = "full" ]; then
+            bash tests/runner-selftest/run.sh
+            sh tests/blackbox/run.sh ./dynajs
+          elif [ -s .ci-plan/blackbox_suites.txt ]; then
+            while IFS= read -r b; do
+              [ -n "$b" ] || continue
+              sh tests/blackbox/run.sh ./dynajs "$(basename "$b" .js)"
+            done < .ci-plan/blackbox_suites.txt
+          else
+            echo "Scoped run: no affected black-box suites; runner-selftest runs on full/infra PRs."
+          fi
+
+      - name: 4. Full macOS static checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Full-src codegraph peaks at 2.53 GB RSS; run its lightweight --selftest in CI and full codegraph locally.
+          CHECKS="dts-bundle,dts-bundle-selftest,dts-tsc,no-comments,script-usage,script-usage-selftest,error-identifiers,error-identifiers-selftest,generated,generated-selftest,readme-examples,defects-selftest,repo-rules-selftest,fuzz-selftest,harden-selftest,bench-smoke-selftest,cparse-selftest,android-smoke-selftest,hardening,core-purity,ds-binding-purity,bench-smoke,readme-examples-selftest"
+          ./dynajs tools/static-checks.js --only "$CHECKS" --fresh
+          ./dynajs tools/codegraph/cg-graph.js --selftest -o .agent-work/codegraph/gate-selftest
+
+      - name: 5. Full-tree GCC -fanalyzer gate (macOS baseline)
+        if: needs.plan.outputs.mode == 'full'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t ALL_C < <(find src -name '*.c' ! -name '*.inc.c' ! -path 'src/fuzz/*' | LC_ALL=C sort)
+          sh tools/gcc-analyzer.sh "${ALL_C[@]}"
+
+      - name: 6. Strict PR-diff C gates (Clang/GCC -Werror, analyzers, CTU, DoD, sweep)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_REF="origin/${{ github.base_ref }}"
+          git fetch --no-tags --depth=1 origin "${{ github.base_ref }}" 2>/dev/null || true
+          mapfile -t CHANGED_C < <(git diff --name-only --diff-filter=ACM "$BASE_REF"...HEAD -- 'src/*.c' 'src/**/*.c' | grep -v '\.inc\.c$' | grep -v '^src/fuzz/' || true)
+          if [ "${#CHANGED_C[@]}" -eq 0 ]; then
+            echo "No non-fuzz C files changed in this PR; skipping PR-diff C gates."
+            exit 0
+          fi
+          echo "Strict PR-diff C gates on ${#CHANGED_C[@]} file(s): ${CHANGED_C[*]}"
+          ./dynajs tools/dod_scan.js scan "${CHANGED_C[@]}"
+          CSV="$(IFS=,; echo "${CHANGED_C[*]}")"
+          ./dynajs tools/sweep.js --files "$CSV"
+
+          BUILT_C=()
+          for f in "${CHANGED_C[@]}"; do
+            if grep -qF ": $f" .obj/release/rules.mk; then
+              BUILT_C+=("$f")
+            else
+              echo "  note: $f is not part of the macOS release object list; skipping default-build analyzer/CTU"
+            fi
+          done
+          if [ "${#BUILT_C[@]}" -eq 0 ]; then
+            exit 0
+          fi
+          if [ ! -f .obj/analyzer/rules.mk ]; then
+            sh tools/gcc-analyzer.sh "${BUILT_C[@]}"
+          fi
+          dash tools/analyze.sh both "${BUILT_C[@]}"
+          dash tools/clang-ctu.sh "${BUILT_C[@]}"
+
+          for f in "${BUILT_C[@]}"; do
+            for rules in .obj/release/rules.mk .obj/analyzer/rules.mk; do
+              [ -f "$rules" ] || continue
+              cmd="$(gawk -v f="$f" 'index($0, ": " f) && /^\.obj[^:]*\.o:/ { getline; getline; getline; sub(/^[\t ]*@/, ""); print; exit }' "$rules")"
+              [ -n "$cmd" ] || continue
+              cmd="$(printf '%s' "$cmd" | gawk -v f="$f" '{ gsub(/-Wno-error/, ""); gsub(/-fanalyzer/, ""); gsub(/-MMD -MP -MF [^ ]+/, ""); gsub(/\$@/, "/dev/null"); gsub(/\$</, f); print }')"
+              echo "  strict -Werror ($rules): $f"
+              eval "$cmd -Werror"
+            done
+          done
+
+      - name: 7. GCC Latest Build (-Werror) & Black-Box Gate
+        if: needs.plan.outputs.run_gcc == 'true'
+        shell: bash
+        env:
+          WERROR: "1"
+          DYNA_COMPAT_ONLY: "1"
+          PLAN_MODE: ${{ needs.plan.outputs.mode }}
+        run: |
+          set -euo pipefail
+          rm -rf .agent-work/gcc-an .obj/analyzer
+          ./build.sh gcc
+          if [ "$PLAN_MODE" = "full" ]; then
+            sh tests/blackbox/run.sh .obj-gcc/dynajs
+          elif [ -s .ci-plan/blackbox_suites.txt ]; then
+            while IFS= read -r b; do
+              [ -n "$b" ] || continue
+              sh tests/blackbox/run.sh .obj-gcc/dynajs "$(basename "$b" .js)"
+            done < .ci-plan/blackbox_suites.txt
+          else
+            sh tests/blackbox/run.sh .obj-gcc/dynajs bb_globals
+          fi
+          rm -rf .obj-gcc
+
+      - name: 8. ASan+UBSan C targets, OOM/interrupt probes, & ASan JS smoke
+        if: needs.plan.outputs.has_san == 'true' || needs.plan.outputs.has_probes == 'true' || needs.plan.outputs.has_asan_smoke == 'true'
+        shell: bash
+        env:
+          DYNA_COMPAT_ONLY: "1"
+          CTEST_UNITS: "0"
+          CTEST_KEY_V2: ""
+          ASAN_OPTIONS: ${{ env.CI_ASAN_OPTIONS }}
+          PLAN_MODE: ${{ needs.plan.outputs.mode }}
+          ASAN_SMOKE_MODULES: ${{ needs.plan.outputs.asan_smoke_modules }}
+        run: |
+          set -euo pipefail
+          NCPU="$(sysctl -n hw.ncpu)"
+
+          dump_fail_logs() {
+            for f in .obj/ctest/*.log; do
+              [ -f "$f" ] || continue
+              if grep -qE "END .* FAIL" "$f" 2>/dev/null; then
+                echo "=== FAIL LOG: $f ==="
+                tail -n 60 "$f"
+              fi
+            done
+          }
+
+          echo "=== 1. SAN_TARGETS under tests/ctest/run.sh --san ==="
+          mapfile -t SAN_LIST < <(grep . .ci-plan/san_targets.txt || true)
+          if [ "${#SAN_LIST[@]}" -gt 0 ]; then
+            P="$NCPU" tests/ctest/run.sh --san "${SAN_LIST[@]}" || { dump_fail_logs; exit 1; }
+          else
+            echo "0 SAN_TARGETS affected (scoped run)."
+          fi
+
+          echo "=== 2. OOM & interrupt sweep probes ==="
+          mapfile -t PROBE_LIST < <(grep -vxE "$CI_EXCLUDE_HIGH_MEM_CTEST" .ci-plan/probe_targets.txt | grep . || true)
+          if [ "${#PROBE_LIST[@]}" -gt 0 ]; then
+            P="$NCPU" tests/ctest/run.sh "${PROBE_LIST[@]}" || { dump_fail_logs; exit 1; }
+          else
+            echo "0 OOM/interrupt probes affected (scoped run)."
+          fi
+
+          echo "=== 3. ASan+UBSan JS smoke ==="
+          if [ "$PLAN_MODE" = "full" ]; then
+            MODS="$(find tests -mindepth 2 -maxdepth 2 -name 'test_*.js' | cut -d/ -f2 | sort -u | grep -vxE 'lib|ctest|ref|corpus|interop|blackbox|agent|sdl|ui|raylib|uring' | paste -sd, -)"
+          else
+            MODS="$ASAN_SMOKE_MODULES"
+          fi
+          if [ -n "$MODS" ]; then
+            ./dynajs tools/asan-js-smoke.js --bin .obj-san/dynajs --timeout 90 --jobs "$NCPU" --filter "$MODS"
+          else
+            echo "0 ASan JS smoke module directories affected (scoped run)."
+          fi
+
+      - name: 9. JS Suites (macOS)
+        if: needs.plan.outputs.has_js == 'true'
+        shell: bash
+        env:
+          DYNA_COMPAT_ONLY: "1"
+          DYNA_TEST_SERVICES_REQUIRED: "1"
+          RUN_SUITE_DB_SLOTS: "4"
+        run: |
+          set -euo pipefail
+          mapfile -t ALL_SUITES < <(grep -vxE "$CI_EXCLUDE_HIGH_MEM_JS" .ci-plan/js_suites.txt | grep . || true)
+          if [ "${#ALL_SUITES[@]}" -eq 0 ]; then
+            echo "0 JS suites affected on macos (scoped run)."
+            exit 0
+          fi
+          echo "Running ${#ALL_SUITES[@]} JS suites on macos"
+          tools/run-tests-parallel.sh "${ALL_SUITES[@]}"
+
+      - name: 10. C Unit & TSan Suites (macOS)
+        if: needs.plan.outputs.has_ctest == 'true'
+        shell: bash
+        env:
+          DYNA_COMPAT_ONLY: "1"
+          CTEST_UNITS: "0"
+          CTEST_KEY_V2: ""
+          ASAN_OPTIONS: ${{ env.CI_ASAN_OPTIONS }}
+        run: |
+          set -euo pipefail
+          NCPU="$(sysctl -n hw.ncpu)"
+          mapfile -t ALL_CTESTS < <(grep -vxE "$CI_EXCLUDE_HIGH_MEM_CTEST" .ci-plan/ctest_targets.txt | grep . || true)
+          if [ "${#ALL_CTESTS[@]}" -eq 0 ]; then
+            echo "0 C test targets affected on macos (scoped run)."
+            exit 0
+          fi
+          echo "Running ${#ALL_CTESTS[@]} C test targets on macos (P=$NCPU)"
+          rc=0
+          P="$NCPU" tests/ctest/run.sh "${ALL_CTESTS[@]}" || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            for f in .obj/ctest/*.log; do
+              [ -f "$f" ] || continue
+              if grep -qE "END .* FAIL" "$f" 2>/dev/null; then
+                echo "=== FAIL LOG: $f ==="
+                tail -n 60 "$f"
+              fi
+            done
+          fi
+          exit "$rc"
+
+  ci-gate:
+    name: Full CI Gate (Linux + macOS)
+    if: always()
+    needs:
+      - plan
+      - docs-check
+      - test-data
+      - build-linux
+      - gcc-linux
+      - static-and-analyzers-linux
+      - js-tests-linux
+      - c-tests-linux
+      - san-and-probes-linux
+      - linux-uring
+      - linux-musl
+      - macos-full-gate
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Verify all required CI jobs passed
+        shell: bash
+        env:
+          NEEDS_JSON: ${{ toJson(needs) }}
+          PLAN_MODE: ${{ needs.plan.outputs.mode }}
+          PLAN_REASON: ${{ needs.plan.outputs.reason }}
+          RUN_BUILD: ${{ needs.plan.outputs.run_build }}
+          RUN_GCC: ${{ needs.plan.outputs.run_gcc }}
+          RUN_MUSL: ${{ needs.plan.outputs.run_musl }}
+          RUN_URING: ${{ needs.plan.outputs.run_uring }}
+          HAS_JS: ${{ needs.plan.outputs.has_js }}
+          HAS_CTEST: ${{ needs.plan.outputs.has_ctest }}
+          HAS_SAN: ${{ needs.plan.outputs.has_san }}
+          HAS_PROBES: ${{ needs.plan.outputs.has_probes }}
+          HAS_ASAN_SMOKE: ${{ needs.plan.outputs.has_asan_smoke }}
+        run: |
+          set -euo pipefail
+          echo "CI Scope: mode=$PLAN_MODE ($PLAN_REASON)"
+          printf '%s\n' "$NEEDS_JSON" | jq -r 'to_entries[] | "  \(.key): \(.value.result)"'
+
+          check_ok() {
+            local job="$1" res
+            res="$(printf '%s\n' "$NEEDS_JSON" | jq -r --arg j "$job" '.[$j].result')"
+            if [ "$res" != "success" ]; then
+              echo "FAIL: required job '$job' ended with '$res' (expected 'success')" >&2
+              exit 1
+            fi
+          }
+
+          printf '%s\n' "$NEEDS_JSON" | jq -e 'all(.[]; .result == "success" or .result == "skipped")' >/dev/null || {
+            echo "FAIL: one or more CI jobs failed, timed out, or were cancelled" >&2
+            exit 1
+          }
+
+          check_ok plan
+          if [ "$PLAN_MODE" = "docs_only" ]; then
+            check_ok docs-check
+          else
+            check_ok test-data
+            check_ok build-linux
+            check_ok static-and-analyzers-linux
+            check_ok macos-full-gate
+            if [ "$RUN_GCC" = "true" ]; then check_ok gcc-linux; fi
+            if [ "$RUN_MUSL" = "true" ]; then check_ok linux-musl; fi
+            if [ "$RUN_URING" = "true" ]; then check_ok linux-uring; fi
+            if [ "$HAS_JS" = "true" ]; then check_ok js-tests-linux; fi
+            if [ "$HAS_CTEST" = "true" ]; then check_ok c-tests-linux; fi
+            if [ "$HAS_SAN" = "true" ] || [ "$HAS_PROBES" = "true" ] || [ "$HAS_ASAN_SMOKE" = "true" ]; then
+              check_ok san-and-probes-linux
+            fi
+          fi
+          echo "PASS: all required Linux and macOS CI gate jobs succeeded (mode=$PLAN_MODE)"

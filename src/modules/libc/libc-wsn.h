@@ -277,6 +277,8 @@ DYN_MUST_USE int cbuf_reserve(cbuf_t* b, size_t extra);
 
 static inline int cbuf_put(cbuf_t* b, const void* data, size_t n)
 {
+    if (!n)
+        return 0;
     if (cbuf_reserve(b, n) < 0)
         return -1;
     memcpy(b->buf + b->len, data, n);

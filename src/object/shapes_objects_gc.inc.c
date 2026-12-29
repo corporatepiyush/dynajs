@@ -3399,11 +3399,29 @@ void build_backtrace(JSContext* ctx, JSValueConst error_obj,
     const char* filename, int line_num, int col_num,
     int backtrace_flags)
 {
-    JSValue held;
+    JSRuntime* rt = ctx->rt;
+    JSValue held, saved_exc = JS_UNINITIALIZED;
+    BOOL has_saved = FALSE, saved_uncatch = FALSE;
     if (!JS_IsObject(error_obj))
         return;
     held = JS_DupValue(ctx, error_obj);
+    if (!JS_IsUninitialized(rt->current_exception)) {
+        saved_exc = rt->current_exception;
+        saved_uncatch = rt->current_exception_is_uncatchable;
+        rt->current_exception = JS_UNINITIALIZED;
+        rt->current_exception_is_uncatchable = FALSE;
+        has_saved = TRUE;
+    }
     build_backtrace_held(ctx, held, filename, line_num, col_num, backtrace_flags);
+    if (has_saved) {
+        if (rt->current_exception_is_uncatchable) {
+            JS_FreeValueRT(rt, saved_exc);
+        } else {
+            js_drop_catchable_exception(ctx);
+            rt->current_exception = saved_exc;
+            rt->current_exception_is_uncatchable = saved_uncatch;
+        }
+    }
     JS_FreeValue(ctx, held);
 }
 

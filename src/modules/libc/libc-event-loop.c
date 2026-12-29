@@ -1519,9 +1519,13 @@ void js_std_loop_post(void* handle, JSLoopPost* node)
     po->tail = node;
     atomic_fetch_add_explicit(&po->n_posts, 1, memory_order_seq_cst);
     spinning = atomic_load_explicit(&po->spinning, memory_order_seq_cst);
-    pthread_mutex_unlock(&po->mu);
     if (!spinning)
+        js_loop_poster_ref(po);
+    pthread_mutex_unlock(&po->mu);
+    if (!spinning) {
         js_loop_poster_kick(po);
+        js_loop_poster_unref(po);
+    }
 }
 
 void js_std_loop_unpost(void* handle, JSLoopPost* node)

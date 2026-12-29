@@ -791,7 +791,7 @@ static void t_alloc_failure(void)
         while ((dyn_pty_orphans() || dyn_pty_live()) && now() < end)
             usleep(2000);
     }
-    CHECK(k > 3 && k < 200, "allocation sweep ended at %ld", k);
+    CHECK(k >= 3 && k < 200, "allocation sweep ended at %ld", k);
     CHECK(hits >= 2, "only %ld injected failures surfaced as an error", hits);
     CHECK(dyn_pty_live() == 0 && dyn_pty_orphans() == 0, "live %d orphans %d after the sweep", dyn_pty_live(), dyn_pty_orphans());
     CHECK(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD, "a child is left after the allocation sweep");

@@ -27,11 +27,11 @@
 # which is how a crash's last line survives a fully-buffered stdout).
 # libzstd-dev/libbrotli-dev are CONFIGURATION PARITY: without them CONFIG_ZSTD
 # and brotli auto-disable and a run silently tests a SMALLER engine than ships.
-# GCC is always the latest release: the Docker official gcc image (Debian trixie, the same glibc as the deps stage) supplies
-# /usr/local/bin/gcc, which shadows the distro gcc 14 on PATH. Bump the tag when a new GCC ships.
-FROM gcc:16-trixie AS gcc-latest
-
-FROM debian:trixie-slim AS deps
+# Base image is Ubuntu 26.04 LTS (Resolute Raccoon): ships OpenSSL 3.5 LTS
+# (matching build.sh DEP_OPENSSL_SERIES=3.5), liburing 2.14, glibc 2.43,
+# PostgreSQL 18, and Redis 8. Homebrew on Linux supplies the latest Clang/LLD
+# and GCC 16 cleanly on both amd64 and arm64.
+FROM ubuntu:26.04 AS deps
 ENV DEBIAN_FRONTEND=noninteractive
 # The COMPLETE Linux toolchain for this project, built once and reused by
 # docker/linux.sh. Deliberately a superset of what any single build needs:
@@ -51,11 +51,11 @@ RUN apt-get update \
       gdb valgrind binutils file \
       libssl-dev liburing-dev zlib1g-dev \
       libzstd-dev libbrotli-dev \
-      python3 bash coreutils git ca-certificates curl procps \
+      python3 bash dash gawk coreutils git ca-certificates curl procps \
       zip unzip lz4 xz-utils time openssh-client \
       redis-server postgresql \
  && rm -rf /var/lib/apt/lists/*
-# SQLite is a hard dependency at the pinned release (build.sh DEP_SQLITE_MIN); trixie ships 3.46,
+# SQLite is a hard dependency at the pinned release (build.sh DEP_SQLITE_MIN); Ubuntu 26.04 ships 3.46,
 # so the image builds it, static, into /usr/local (pkg-config searches there first). No
 # libsqlite3-dev beside it: two sqlite3.h on the include path is how a build silently mixes versions.
 COPY docker/build-sqlite.sh /tmp/build-sqlite.sh
@@ -70,12 +70,9 @@ RUN apt-get update \
  && pip3 install --break-system-packages --no-cache-dir PyYAML==6.0.3 \
  && rm -rf /var/lib/apt/lists/*
 
-COPY --from=gcc-latest /usr/local/ /usr/local/
-RUN echo /usr/local/lib64 > /etc/ld.so.conf.d/gcc-latest.conf && ldconfig && gcc --version | head -1
-
 # Homebrew on Linux (/home/linuxbrew/.linuxbrew, the default prefix so prebuilt
 # amd64/arm64 bottles pour without compiling from source) supplies the latest
-# LLVM/Clang and LLD ahead of distro clang while keeping GCC 16 in /usr/local/bin.
+# LLVM/Clang, LLD, and GCC ahead of distro compilers.
 # Run `su - linuxbrew -c "brew ..."` (Homebrew refuses root) to add extra packages.
 RUN useradd -m -s /bin/bash linuxbrew \
  && mkdir -p /home/linuxbrew/.linuxbrew/Homebrew /home/linuxbrew/.linuxbrew/bin \
@@ -83,9 +80,13 @@ RUN useradd -m -s /bin/bash linuxbrew \
  && su - linuxbrew -c 'set -e; \
       git clone --depth=1 https://github.com/Homebrew/brew /home/linuxbrew/.linuxbrew/Homebrew; \
       ln -s ../Homebrew/bin/brew /home/linuxbrew/.linuxbrew/bin/brew; \
-      HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 /home/linuxbrew/.linuxbrew/bin/brew install llvm lld; \
+      HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 /home/linuxbrew/.linuxbrew/bin/brew install llvm lld gcc; \
       HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 /home/linuxbrew/.linuxbrew/bin/brew cleanup --prune=all; \
-      rm -rf /home/linuxbrew/.cache'
+      rm -rf /home/linuxbrew/.cache' \
+ && GCC_REAL="$(ls /home/linuxbrew/.linuxbrew/bin/gcc-[0-9]* | sort -t- -k2 -n | tail -1)" \
+ && GXX_REAL="$(ls /home/linuxbrew/.linuxbrew/bin/g++-[0-9]* | sort -t- -k2 -n | tail -1)" \
+ && ln -sfn "$GCC_REAL" /usr/local/bin/gcc \
+ && ln -sfn "$GXX_REAL" /usr/local/bin/g++
 ENV HOMEBREW_PREFIX="/home/linuxbrew/.linuxbrew" \
     HOMEBREW_CELLAR="/home/linuxbrew/.linuxbrew/Cellar" \
     HOMEBREW_REPOSITORY="/home/linuxbrew/.linuxbrew/Homebrew" \
@@ -105,19 +106,19 @@ RUN clang --version | head -1 && gcc --version | head -1 && su - linuxbrew -c '/
 # auto-disable and a run silently tests a SMALLER engine than ships).
 # Alpine 3.22: the first release on the OpenSSL 3.5 LTS line (3.21 has 3.3, which build.sh refuses).
 FROM alpine:3.22 AS deps-musl
-RUN apk add --no-cache gcc clang lld make musl-dev compiler-rt bash zip unzip lz4 python3 time openssh-keygen \
-      openssl-dev zstd-dev brotli-dev git curl pkgconf
+RUN apk add --no-cache gcc clang llvm lld make musl-dev linux-headers compiler-rt bash zip unzip lz4 python3 time openssh-keygen \
+      openssl openssl-dev zstd-dev brotli-dev git curl pkgconf perl-utils coreutils
 COPY docker/build-sqlite.sh /tmp/build-sqlite.sh
 RUN CC=clang WORK=/tmp/sqlite sh /tmp/build-sqlite.sh /usr/local && rm -rf /tmp/sqlite /tmp/build-sqlite.sh
 WORKDIR /work
 RUN apk add --no-cache py3-pip \
  && pip3 install --break-system-packages --no-cache-dir PyYAML==6.0.3
 
-FROM debian:trixie-slim AS base-deb
+FROM ubuntu:26.04 AS base-deb
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      clang lld make libc6-dev pkgconf ca-certificates curl python3 bash zip unzip lz4 \
+      clang lld make libc6-dev pkgconf ca-certificates curl python3 bash dash gawk zip unzip lz4 \
       libssl-dev libzstd-dev libbrotli-dev git \
  && rm -rf /var/lib/apt/lists/*
 COPY docker/build-sqlite.sh /tmp/build-sqlite.sh
@@ -157,14 +158,17 @@ COPY docker/uring-app-test.sh /usr/local/bin/uring-app-test.sh
 CMD ["/usr/local/bin/uring-app-test.sh"]
 
 # ------------------------------------------------------------ benchmarks ----
-# Node is the comparison baseline, so these start from the node image rather
-# than installing it.
-FROM node:26-trixie-slim AS base-bench
+# Node 26 is the comparison baseline, layered onto base-deb (Ubuntu 26.04 with
+# OpenSSL 3.5 + SQLite >= 3.55) so DynaJS builds cleanly beside it.
+FROM node:26-trixie-slim AS node-bin
+
+FROM base-deb AS base-bench
 ENV DEBIAN_FRONTEND=noninteractive
+COPY --from=node-bin /usr/local/bin/node /usr/local/bin/node
 RUN apt-get update \
- && apt-get install -y --no-install-recommends \
-      clang lld make libc6-dev ca-certificates curl python3 bash \
- && rm -rf /var/lib/apt/lists/*
+ && apt-get install -y --no-install-recommends libstdc++6 \
+ && rm -rf /var/lib/apt/lists/* \
+ && node --version
 WORKDIR /src
 COPY . .
 RUN CC=clang WERROR=0 ./build.sh release

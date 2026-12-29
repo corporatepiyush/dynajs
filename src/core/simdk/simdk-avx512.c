@@ -442,27 +442,51 @@ static void simd_avx512_scale_add_s(float* z, float alpha,
 }
 
 DYN_SIMD_TARGET("avx512f,avx512bw,avx512dq")
+static inline __m512 avx512_fast_exp_v(__m512 a)
+{
+    __m512 p = _mm512_add_ps(_mm512_mul_ps(a, _mm512_set1_ps(12102203.0f)), _mm512_set1_ps(1065353216.0f));
+    p = _mm512_max_ps(_mm512_min_ps(p, _mm512_set1_ps(2139095040.0f)), _mm512_setzero_ps());
+    __m512 e = _mm512_castsi512_ps(_mm512_cvttps_epi32(p));
+    e = _mm512_mask_blend_ps(_mm512_cmp_ps_mask(a, _mm512_set1_ps(-88.0f), _CMP_LT_OQ), e, _mm512_setzero_ps());
+    e = _mm512_mask_blend_ps(_mm512_cmp_ps_mask(a, _mm512_set1_ps(88.0f), _CMP_GT_OQ), e, _mm512_set1_ps(INFINITY));
+    return _mm512_mask_blend_ps(_mm512_cmp_ps_mask(a, a, _CMP_UNORD_Q), e, a);
+}
+
+DYN_SIMD_TARGET("avx512f,avx512bw,avx512dq")
+static inline __m512 avx512_sigmoid_v(__m512 x)
+{
+    __m512 one = _mm512_set1_ps(1.0f);
+    __m512 e = avx512_fast_exp_v(_mm512_xor_ps(x, _mm512_set1_ps(-0.0f)));
+    __m512 r = _mm512_div_ps(one, _mm512_add_ps(one, e));
+    r = _mm512_mask_blend_ps(_mm512_cmp_ps_mask(x, _mm512_set1_ps(-30.0f), _CMP_LT_OQ), r, _mm512_setzero_ps());
+    return _mm512_mask_blend_ps(_mm512_cmp_ps_mask(x, _mm512_set1_ps(30.0f), _CMP_GT_OQ), r, one);
+}
+
+DYN_SIMD_TARGET("avx512f,avx512bw,avx512dq")
+static inline __m512 avx512_tanh_v(__m512 x)
+{
+    __m512 one = _mm512_set1_ps(1.0f);
+    __m512 two = _mm512_set1_ps(2.0f);
+    __m512 r = _mm512_sub_ps(_mm512_mul_ps(two, avx512_sigmoid_v(_mm512_mul_ps(two, x))), one);
+    r = _mm512_mask_blend_ps(_mm512_cmp_ps_mask(x, _mm512_set1_ps(-10.0f), _CMP_LT_OQ), r, _mm512_set1_ps(-1.0f));
+    return _mm512_mask_blend_ps(_mm512_cmp_ps_mask(x, _mm512_set1_ps(10.0f), _CMP_GT_OQ), r, one);
+}
+
+DYN_SIMD_TARGET("avx512f,avx512bw,avx512dq")
+static inline __m512 avx512_silu_v(__m512 x)
+{
+    __m512 one = _mm512_set1_ps(1.0f);
+    __m512 e = avx512_fast_exp_v(_mm512_xor_ps(x, _mm512_set1_ps(-0.0f)));
+    return _mm512_mul_ps(x, _mm512_div_ps(one, _mm512_add_ps(one, e)));
+}
+
+DYN_SIMD_TARGET("avx512f,avx512bw,avx512dq")
 static void simd_avx512_sigmoid(float* out,
     const float* in, size_t n)
 {
-    __m512 one = _mm512_set1_ps(1.0f);
-    __m512 lo = _mm512_set1_ps(-30.0f);
-    __m512 hi = _mm512_set1_ps(30.0f);
-    __m512 magic = _mm512_set1_ps(-12102203.0f);
-    __m512 bias = _mm512_set1_ps(1.0f);
-    __m512i zero = _mm512_setzero_si512();
-    __m512i top = _mm512_set1_epi32(0x7F800000);
     size_t i = 0;
-    for (; i + 16 <= n; i += 16) {
-        __m512 vi = _mm512_loadu_ps(&in[i]);
-        vi = _mm512_max_ps(_mm512_min_ps(vi, hi), lo);
-        __m512i bits = _mm512_cvtps_epi32(_mm512_mul_ps(vi, magic));
-        bits = _mm512_add_epi32(bits, _mm512_castps_si512(bias));
-        bits = _mm512_max_epi32(bits, zero);
-        bits = _mm512_min_epi32(bits, top);
-        __m512 ve = _mm512_add_ps(one, _mm512_castsi512_ps(bits));
-        _mm512_storeu_ps(&out[i], _mm512_mask_blend_ps(_mm512_cmp_ps_mask(vi, vi, _CMP_UNORD_Q), _mm512_div_ps(one, ve), vi));
-    }
+    for (; i + 16 <= n; i += 16)
+        _mm512_storeu_ps(&out[i], avx512_sigmoid_v(_mm512_loadu_ps(&in[i])));
     for (; i < n; i++)
         out[i] = fast_sigmoid(in[i]);
 }
@@ -471,26 +495,9 @@ DYN_SIMD_TARGET("avx512f,avx512bw,avx512dq")
 static void simd_avx512_tanh_fast(float* out,
     const float* in, size_t n)
 {
-    __m512 two = _mm512_set1_ps(2.0f);
-    __m512 one = _mm512_set1_ps(1.0f);
-    __m512 lo = _mm512_set1_ps(-10.0f);
-    __m512 hi = _mm512_set1_ps(10.0f);
-    __m512 magic = _mm512_set1_ps(-12102203.0f * 2.0f);
-    __m512 bias = _mm512_set1_ps(1.0f);
-    __m512i zero = _mm512_setzero_si512();
-    __m512i top = _mm512_set1_epi32(0x7F800000);
     size_t i = 0;
-    for (; i + 16 <= n; i += 16) {
-        __m512 vi = _mm512_loadu_ps(&in[i]);
-        vi = _mm512_max_ps(_mm512_min_ps(vi, hi), lo);
-        __m512i bits = _mm512_cvtps_epi32(_mm512_mul_ps(vi, magic));
-        bits = _mm512_add_epi32(bits, _mm512_castps_si512(bias));
-        bits = _mm512_max_epi32(bits, zero);
-        bits = _mm512_min_epi32(bits, top);
-        __m512 ve = _mm512_sub_ps(
-            _mm512_div_ps(two, _mm512_add_ps(one, _mm512_castsi512_ps(bits))), one);
-        _mm512_storeu_ps(&out[i], _mm512_mask_blend_ps(_mm512_cmp_ps_mask(vi, vi, _CMP_UNORD_Q), ve, vi));
-    }
+    for (; i + 16 <= n; i += 16)
+        _mm512_storeu_ps(&out[i], avx512_tanh_v(_mm512_loadu_ps(&in[i])));
     for (; i < n; i++)
         out[i] = fast_tanh(in[i]);
 }
@@ -530,24 +537,10 @@ static void simd_avx512_silu(float* out, const float* in,
     size_t n)
 {
     size_t i = 0;
-    for (; i + 16 <= n; i += 16) {
-        __m512 x = _mm512_loadu_ps(&in[i]);
-        __m512 neg_x = _mm512_sub_ps(_mm512_setzero_ps(), x);
-        __m512i bits = _mm512_cvtps_epi32(_mm512_min_ps(
-            _mm512_mul_ps(neg_x, _mm512_set1_ps(12102203.0f)),
-            _mm512_set1_ps(1073741824.0f)));
-        bits = _mm512_add_epi32(bits, _mm512_castps_si512(_mm512_set1_ps(1.0f)));
-        bits = _mm512_max_epi32(bits, _mm512_setzero_si512());
-        bits = _mm512_min_epi32(bits, _mm512_set1_epi32(0x7F800000));
-        __m512 exp_neg_x = _mm512_max_ps(_mm512_castsi512_ps(bits), _mm512_setzero_ps());
-        __m512 sigmoid_x = _mm512_div_ps(
-            _mm512_set1_ps(1.0f), _mm512_add_ps(_mm512_set1_ps(1.0f), exp_neg_x));
-        _mm512_storeu_ps(&out[i], _mm512_mul_ps(x, sigmoid_x));
-    }
-    for (; i < n; i++) {
-        float v = in[i];
-        out[i] = v / (1.0f + expf(-v));
-    }
+    for (; i + 16 <= n; i += 16)
+        _mm512_storeu_ps(&out[i], avx512_silu_v(_mm512_loadu_ps(&in[i])));
+    for (; i < n; i++)
+        out[i] = fast_silu(in[i]);
 }
 
 DYN_SIMD_TARGET("avx512f,avx512bw,avx512dq")

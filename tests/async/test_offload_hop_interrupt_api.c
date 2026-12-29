@@ -58,16 +58,16 @@ static void check(int ok, const char* name, const char* what)
     "const spin = () => { setTimeout(() => { if (globalThis.leak === undefined) globalThis.leak = 'timer'; }, 50); arm(); for (;;) {} };\n" \
     "const leak = (e) => { globalThis.leak = String(e); };\n"                                   \
     "const { offload } = await import('dyna:async');\n"                                         \
-    "const { SHA256 } = await import('dyna:hash');\n"                                           \
+    "const { sha256 } = await import('dyna:hash');\n"                                           \
     "const tiny = new Uint8Array(16), big = new Uint8Array(1 << 22);\n"                         \
-    "for (let i = 0; i < 4000; i++) await offload(SHA256, tiny);\n"
+    "for (let i = 0; i < 4000; i++) await offload(sha256, tiny);\n"
 
 static const char* const cases[][2] = {
-    { "warm serial hop, then spin with a big offload in flight", "offload(SHA256, big).then(leak, leak);\nspin();\n" },
-    { "warm serial hop, then spin inside a settled offload callback", "offload(SHA256, tiny).then(() => spin(), leak);\n" },
-    { "warm serial hop, burst of 64 in flight, spin in the 10th continuation", "let n = 0; const ps = []; for (let i = 0; i < 64; i++) ps.push(offload(SHA256, tiny).then(() => { if (++n === 10) spin(); }, leak));\n" },
-    { "warm hop, spin between two awaited offloads", "await offload(SHA256, tiny); setTimeout(() => { if (globalThis.leak === undefined) globalThis.leak = 'timer'; }, 50); arm(); for (;;) {}\n" },
-    { "warm hop, rejected offload then spin", "try { await offload(() => 1); } catch (e) { } offload(SHA256, tiny).then(() => spin(), leak);\n" },
+    { "warm serial hop, then spin with a big offload in flight", "offload(sha256, big).then(leak, leak);\nspin();\n" },
+    { "warm serial hop, then spin inside a settled offload callback", "offload(sha256, tiny).then(() => spin(), leak);\n" },
+    { "warm serial hop, burst of 64 in flight, spin in the 10th continuation", "let n = 0; const ps = []; for (let i = 0; i < 64; i++) ps.push(offload(sha256, tiny).then(() => { if (++n === 10) spin(); }, leak));\n" },
+    { "warm hop, spin between two awaited offloads", "await offload(sha256, tiny); setTimeout(() => { if (globalThis.leak === undefined) globalThis.leak = 'timer'; }, 50); arm(); for (;;) {}\n" },
+    { "warm hop, rejected offload then spin", "try { await offload(() => 1); } catch (e) { } offload(sha256, tiny).then(() => spin(), leak);\n" },
 };
 
 static void run_case(const char* name, const char* body)

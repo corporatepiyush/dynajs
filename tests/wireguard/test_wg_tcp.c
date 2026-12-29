@@ -1635,7 +1635,7 @@ static void p_tcp_rx_model(void)
             if (prefix == len && fin_at_end)
                 eof_model = 1;
             ooo_seen += ooo;
-            if (ca.rn != prefix || memcmp(ca.rx, src, ca.rn))
+            if (ca.rn != prefix || (ca.rn && memcmp(ca.rx, src, ca.rn)))
                 bad_data++;
             if (!!ca.eof != eof_model)
                 bad_eof++;
@@ -1786,7 +1786,7 @@ static void st_prefix(void)
     int d;
     for (d = 0; d < 2; d++) {
         app_t* rx = SA[!d];
-        if (rx->rn > SD[d].total || memcmp(rx->rx, SA[d]->src, rx->rn))
+        if (rx->rn > SD[d].total || (rx->rn && memcmp(rx->rx, SA[d]->src, rx->rn)))
             st_bad_prefix++;
     }
 }

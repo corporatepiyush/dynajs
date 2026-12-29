@@ -140,7 +140,8 @@ static void dyn_net_drain(void* udata)
     (void)udata;
     net_draining++;
     dyn_aio_drain(net_aio);
-    net_run_hooks();
+    if (net_n_regs > 1 || !net_rt || !js_std_job_error_pending_rt(net_rt))
+        net_run_hooks();
     if (--net_draining == 0 && net_release_deferred && net_aio_refs <= 0
         && net_weak_holds == 0)
         net_reactor_free();
@@ -153,7 +154,8 @@ static int dyn_net_wait(void* udata, int64_t timeout_us)
     (void)udata;
     net_draining++;
     (void)dyn_aio_run_us(net_aio, timeout_us);
-    net_run_hooks();
+    if (net_n_regs > 1 || !net_rt || !js_std_job_error_pending_rt(net_rt))
+        net_run_hooks();
     if (--net_draining == 0 && net_release_deferred && net_aio_refs <= 0
         && net_weak_holds == 0)
         net_reactor_free();
@@ -351,7 +353,8 @@ static void dyn_net_after_dispatch(dyn_aio_t* aio)
         while ((err = JS_ExecutePendingJob(rt, &jc)) > 0) {
         }
         if (err < 0)
-            js_std_set_job_error_rt(rt, jc ? JS_GetException(jc) : JS_UNINITIALIZED);
+            js_std_set_job_error_rt(rt,
+                jc && !JS_HasUncatchableException(jc) ? JS_GetException(jc) : JS_UNINITIALIZED);
     }
 }
 

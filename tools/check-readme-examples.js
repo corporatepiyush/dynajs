@@ -76,7 +76,7 @@ const q = (s) => "'" + s.replace(/'/g, "'\\''") + "'";
 function write(path, text) { file.writeFile(path, text); }
 
 function runJs(bin, path) {
-    const r = exec("sh", ["-c", `ulimit -t ${CPU_S} 2>/dev/null; exec ${q(bin)} ${q(path)}`], { timeoutMs: WALL_MS, maxBuffer: 64 << 20 });
+    const r = exec("sh", ["-c", `ulimit -S -t ${CPU_S} 2>/dev/null; exec ${q(bin)} ${q(path)}`], { timeoutMs: WALL_MS, maxBuffer: 64 << 20 });
     return { ok: !r.timedOut && r.code === 0, timedOut: r.timedOut || r.signal === "SIGXCPU", out: (String(r.stdout) + String(r.stderr)).trim() };
 }
 

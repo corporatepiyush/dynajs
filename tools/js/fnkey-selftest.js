@@ -172,7 +172,7 @@ export function keySelftest(ok, dir) {
     file.writeFile(dir + "/tests/x/se.js", 'Exec("a", [], { env: { A: "1" } });\n');
     ok(inputsOf(jsModel(dir), "tests/x/se.js").env === true && inputsOf(jsModel(dir), "tests/x/sa.js").env === false, "a replaced child environment is reported");
     write(null);
-    sys.exec("/usr/bin/touch", ["-t", "209901010000", dir + "/h.h"]);
+    sys.exec("touch", ["-t", "209901010000", dir + "/h.h"]);
     ok(/newer than/.test(loadModel(dir, { objDir: "d", bin: "", minObjects: 1, tool: "t", libs: "" }).stale || ""), "a source newer than its object: no keys at all");
-    sys.exec("/usr/bin/touch", [dir + "/h.h"]);
+    sys.exec("touch", [dir + "/h.h"]);
 }

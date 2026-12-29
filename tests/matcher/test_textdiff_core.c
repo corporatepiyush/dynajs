@@ -170,7 +170,7 @@ static void test_random(void)
         tput(&u, (const uint8_t*)"", 1);
         rc = apply(a, (const char*)u.buf, &o, msg);
         CHECK(rc == DYN_TD_OK, "apply rc %d (%s) context %u", rc, msg, ctxl);
-        CHECK(rc || (o.size == strlen(b) && memcmp(o.buf, b, o.size) == 0), "apply(a, unified(a, b)) != b at context %u", ctxl);
+        CHECK(rc || (o.size == strlen(b) && (o.size == 0 || memcmp(o.buf, b, o.size) == 0)), "apply(a, unified(a, b)) != b at context %u", ctxl);
         dyn_td_buf_free(&u);
         dyn_td_buf_free(&o);
     }

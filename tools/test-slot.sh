@@ -5,9 +5,9 @@
 # and case checkers overlap.
 #
 # Pool: DYN_TEST_POOL (default <repo>/.prepush/test-pool), DYN_TEST_CAP slots
-# (default: the CPU count). A slot is a directory
-# slot.<i> made with mkdir (atomic: exactly one taker wins) holding the
-# holder's pid; a slot whose holder is gone is reclaimed, so a kill -9 never
+# (default: the CPU count). A slot is a lock file slot.<i> created with
+# POSIX noclobber (O_CREAT|O_EXCL: atomic even where mkdir is non-atomic) holding
+# the holder's pid; a slot whose holder is gone is reclaimed, so a kill -9 never
 # leaks capacity. N is clamped to the cap. DYN_TEST_SLOT_HELD=1 (set for CMD)
 # makes a nested call run CMD directly, so a holder never waits on itself.
 # CMD's exit status is returned unchanged.
@@ -23,9 +23,9 @@ if [ "${1:-}" = "--selftest" ]; then
   [ "$runs" = 12 ] || { echo "FAIL: test-slot selftest: 12 holders, $runs ran"; fail=1; }
   [ "$peak" -le 3 ] || { echo "FAIL: test-slot selftest: cap 3 but $peak ran at once"; fail=1; }
   [ "$peak" -ge 2 ] || { echo "FAIL: test-slot selftest: cap 3 but never more than $peak at once (no parallelism)"; fail=1; }
-  mkdir -p "$d/pool2/slot.0"; echo 999999 >"$d/pool2/slot.0/pid"
+  mkdir -p "$d/pool2"; echo 999999 >"$d/pool2/slot.0"
   DYN_TEST_POOL="$d/pool2" DYN_TEST_CAP=1 DYN_TEST_SLOT_HELD= "$self" -- true || { echo "FAIL: test-slot selftest: a dead holder's slot was not reclaimed"; fail=1; }
-  [ -d "$d/pool2/slot.0" ] && { echo "FAIL: test-slot selftest: slot not released after the command"; fail=1; }
+  [ -e "$d/pool2/slot.0" ] && { echo "FAIL: test-slot selftest: slot not released after the command"; fail=1; }
   DYN_TEST_POOL="$d/pool3" DYN_TEST_CAP=2 DYN_TEST_SLOT_HELD= "$self" -- sh -c 'exit 7'; [ $? = 7 ] || { echo "FAIL: test-slot selftest: exit status not passed through"; fail=1; }
   find "$d" -depth -delete 2>/dev/null
   [ "$fail" = 0 ] && echo "test-slot selftest: ok (peak $peak of cap 3 over 12 holders)"
@@ -44,7 +44,7 @@ case "$n" in ''|*[!0-9]*|0) echo "test-slot: -n must be a positive integer (got 
 [ "$n" -gt "$cap" ] && n=$cap
 mkdir -p "$pool" 2>/dev/null || { echo "test-slot: cannot create $pool" >&2; exit 2; }
 held=""
-release() { for s in $held; do rm -f "$s/pid" 2>/dev/null; rmdir "$s" 2>/dev/null; done; held=""; }
+release() { for s in $held; do rm -rf "$s" 2>/dev/null; done; held=""; }
 child=""
 stop() { [ -n "$child" ] && kill -"$1" "$child" 2>/dev/null && wait "$child" 2>/dev/null; release; exit "$2"; }
 trap 'release' EXIT
@@ -57,15 +57,27 @@ while [ "$got" -lt "$n" ]; do
   i=0
   while [ "$i" -lt "$cap" ] && [ "$got" -lt "$n" ]; do
     s="$pool/slot.$i"
-    if mkdir "$s" 2>/dev/null; then
-      echo "$me" >"$s/pid"
+    if ( set -C; echo "$me" >"$s" ) 2>/dev/null; then
       held="$held $s"; got=$((got + 1))
     else
-      p=$(cat "$s/pid" 2>/dev/null)
+      p=$(cat "$s" 2>/dev/null)
       if { [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; } ||
          { [ -z "$p" ] && [ -n "$(find "$s" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
-        rm -f "$s/pid" 2>/dev/null; rmdir "$s" 2>/dev/null
-        continue
+        rl="$pool/.reclaim.$i"
+        if ( set -C; echo "$me" >"$rl" ) 2>/dev/null; then
+          p2=$(cat "$s" 2>/dev/null)
+          reclaimed=0
+          if [ "$p2" = "$p" ] && { { [ -n "$p2" ] && ! kill -0 "$p2" 2>/dev/null; } ||
+             { [ -z "$p2" ] && [ -n "$(find "$s" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; }; then
+            rm -rf "$s" 2>/dev/null
+            reclaimed=1
+          fi
+          rm -f "$rl" 2>/dev/null
+          [ "$reclaimed" = 1 ] && continue
+        else
+          rp=$(cat "$rl" 2>/dev/null)
+          [ -n "$rp" ] && ! kill -0 "$rp" 2>/dev/null && rm -f "$rl" 2>/dev/null
+        fi
       fi
     fi
     i=$((i + 1))
