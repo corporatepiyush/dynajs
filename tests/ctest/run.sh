@@ -699,13 +699,18 @@ _ctest_shared_objs(){
   shift
   [ -z "${CTK_COV:-}" ] || dir=$dir-cov
   mkdir -p "$dir"
-  until mkdir "$dir/.lock" 2>/dev/null; do
-    holder=$(cat "$dir/.lock/pid" 2>/dev/null)
-    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then rm -rf "$dir/.lock"; continue; fi
+  until ( set -C; echo "$$" > "$dir/.lock" ) 2>/dev/null; do
+    holder=$(cat "$dir/.lock" 2>/dev/null)
+    if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+      if ( set -C; echo "$$" > "$dir/.lock.reclaim" ) 2>/dev/null; then
+        [ "$(cat "$dir/.lock" 2>/dev/null)" = "$holder" ] && ! kill -0 "$holder" 2>/dev/null && rm -rf "$dir/.lock"
+        rm -f "$dir/.lock.reclaim"
+        continue
+      fi
+    fi
     sleep 0.2; w=$((w + 1))
     [ "$w" -lt 6000 ] || { echo "FAIL: ctest objects $name: lock held for 20 min ($dir/.lock)"; return 1; }
   done
-  echo "$$" > "$dir/.lock/pid"
   if [ ! -f "$dir/.done.$key" ]; then
     rm -f "$dir"/.done.*
     _par_cc "$dir" "${DEV_BUILD_J:-$NCPU}" "$@" || { rm -rf "$dir/.lock"; return 1; }
@@ -3930,10 +3935,10 @@ ctk_key(){
 }
 ctk_cov_build(){
   [ -f "$CTK_WORK/cov.done" ] && return 0
-  until mkdir "$CTK_WORK/cov.lock" 2>/dev/null; do sleep 0.2; done
+  until ( set -C; echo "$$" > "$CTK_WORK/cov.lock" ) 2>/dev/null; do sleep 0.2; done
   local rc=0
   if [ ! -f "$CTK_WORK/cov.done" ]; then ./dynajs tools/coverage-map.js build > "$LOGDIR/coverage-build.log" 2>&1 && : > "$CTK_WORK/cov.done" || rc=1; fi
-  rmdir "$CTK_WORK/cov.lock"
+  rm -rf "$CTK_WORK/cov.lock"
   return $rc
 }
 ctk_outputs(){

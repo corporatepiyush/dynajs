@@ -224,17 +224,28 @@ slot_release(){
   rm -rf "$SLOTDIR/$k"; k=""
 }
 slot_claim(){
-  local j o
+  local j o o2 rl ro
   mkdir -p "$SLOTDIR" || return 1
   while :; do
     for ((j = 0; j < NSLOTS; j++)); do
-      if mkdir "$SLOTDIR/$j" 2>/dev/null; then
-        echo $$ > "$SLOTDIR/$j/pid"
+      if ( set -C; echo $$ > "$SLOTDIR/$j" ) 2>/dev/null; then
         if [ -n "$(port_pids $((PGB + j)))$(port_pids $((RDB + j)))" ]; then busy="$busy $j"; continue; fi
         k=$j; return 0
       fi
-      o=$(cat "$SLOTDIR/$j/pid" 2>/dev/null)
-      if { [ -n "$o" ] && ! kill -0 "$o" 2>/dev/null; } || { [ -z "$o" ] && [ -n "$(find "$SLOTDIR/$j" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then rm -rf "$SLOTDIR/$j"; fi
+      o=$(cat "$SLOTDIR/$j" 2>/dev/null)
+      if { [ -n "$o" ] && ! kill -0 "$o" 2>/dev/null; } || { [ -z "$o" ] && [ -n "$(find "$SLOTDIR/$j" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
+        rl="$SLOTDIR/.reclaim.$j"
+        if ( set -C; echo $$ > "$rl" ) 2>/dev/null; then
+          o2=$(cat "$SLOTDIR/$j" 2>/dev/null)
+          if [ "$o2" = "$o" ] && { { [ -n "$o2" ] && ! kill -0 "$o2" 2>/dev/null; } || { [ -z "$o2" ] && [ -n "$(find "$SLOTDIR/$j" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; }; then
+            rm -rf "$SLOTDIR/$j" 2>/dev/null
+          fi
+          rm -f "$rl" 2>/dev/null
+        else
+          ro=$(cat "$rl" 2>/dev/null)
+          if [ -n "$ro" ] && ! kill -0 "$ro" 2>/dev/null; then rm -f "$rl" 2>/dev/null; fi
+        fi
+      fi
     done
     local b; for b in $busy; do rm -rf "$SLOTDIR/$b"; done; busy=""
     sleep 0.05

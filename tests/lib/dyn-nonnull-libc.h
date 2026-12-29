@@ -5,10 +5,10 @@
 #define DYN_NONNULL_LIBC_H
 #include <stdlib.h>
 #include <string.h>
-void* memcpy(void* __restrict, const void* __restrict, size_t) __attribute__((nonnull(1, 2)));
-void* memmove(void*, const void*, size_t) __attribute__((nonnull(1, 2)));
-int memcmp(const void*, const void*, size_t) __attribute__((nonnull(1, 2)));
-void* memset(void*, int, size_t) __attribute__((nonnull(1)));
-void qsort(void*, size_t, size_t, int (*)(const void*, const void*)) __attribute__((nonnull(1, 4)));
-void* bsearch(const void*, const void*, size_t, size_t, int (*)(const void*, const void*)) __attribute__((nonnull(1, 2, 5)));
+void* (memcpy)(void* __restrict, const void* __restrict, size_t) __attribute__((nonnull(1, 2)));
+void* (memmove)(void*, const void*, size_t) __attribute__((nonnull(1, 2)));
+int (memcmp)(const void*, const void*, size_t) __attribute__((nonnull(1, 2)));
+void* (memset)(void*, int, size_t) __attribute__((nonnull(1)));
+void (qsort)(void*, size_t, size_t, int (*)(const void*, const void*)) __attribute__((nonnull(1, 4)));
+void* (bsearch)(const void*, const void*, size_t, size_t, int (*)(const void*, const void*)) __attribute__((nonnull(1, 2, 5)));
 #endif

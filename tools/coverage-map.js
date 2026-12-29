@@ -259,8 +259,14 @@ SLOTS=\${RUN2_SLOT_DIR:-$ROOT/.agent-work/test-slots}; mkdir -p "$SLOTS"
 if grep -qE '(ensure(Postgres|Redis)|services_hold)' "$ROOT/$f" 2>/dev/null; then
   while :; do
     for ((j = 0; j < 24; j++)); do
-      if mkdir "$SLOTS/$j" 2>/dev/null; then echo $$ > "$SLOTS/$j/pid"; k=$j; break 2; fi
-      o=$(cat "$SLOTS/$j/pid" 2>/dev/null); [ -n "$o" ] && ! kill -0 "$o" 2>/dev/null && rm -rf "$SLOTS/$j"
+      if ( set -C; echo $$ > "$SLOTS/$j" ) 2>/dev/null; then k=$j; break 2; fi
+      o=$(cat "$SLOTS/$j" 2>/dev/null)
+      if [ -n "$o" ] && ! kill -0 "$o" 2>/dev/null; then
+        if ( set -C; echo $$ > "$SLOTS/.reclaim.$j" ) 2>/dev/null; then
+          [ "$(cat "$SLOTS/$j" 2>/dev/null)" = "$o" ] && ! kill -0 "$o" 2>/dev/null && rm -rf "$SLOTS/$j"
+          rm -f "$SLOTS/.reclaim.$j"
+        fi
+      fi
     done
     sleep 0.05
   done
