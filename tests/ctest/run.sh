@@ -2851,7 +2851,7 @@ RCPT TO:<x@y>
       kobjs="$kobjs $OBJDIR/$ko.o"
     done
     # shellcheck disable=SC2086
-    $ENG_CC $ENG_CFLAGS -U_FORTIFY_SOURCE -Isrc -Isrc/modules/libc -Dread=wk_read -c src/modules/libc/libc-event-loop.c -o "$OBJDIR/test_waker_race_loop.o" || return 1
+    $ENG_CC $ENG_CFLAGS -U_FORTIFY_SOURCE -DDYN_SPIN_NCPU=1 -Isrc -Isrc/modules/libc -Dread=wk_read -c src/modules/libc/libc-event-loop.c -o "$OBJDIR/test_waker_race_loop.o" || return 1
     # shellcheck disable=SC2086
     $ENG_CC $ENG_CFLAGS -Isrc $ENG_LDFLAGS $ENG_LDEXPORT -o "$OBJDIR/test_waker_race_api" tests/async/test_waker_race_api.c "$OBJDIR/test_waker_race_loop.o" $kobjs $ENG_LIBS || return 1
     "$OBJDIR/test_waker_race_api" ;;

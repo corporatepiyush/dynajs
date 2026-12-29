@@ -123,7 +123,9 @@ function parseArgs(argv) {
     o.outAbs = o.out.startsWith("/") ? o.out : ROOT + "/" + o.out;
     if (!(o.days >= 0)) die("--days needs a number");
     if (!o.jobs) {
-        const n = +run("/usr/sbin/sysctl", ["-n", "hw.ncpu"]).out.trim() || 4;
+        let n = 4;
+        try { n = +run("/usr/sbin/sysctl", ["-n", "hw.ncpu"]).out.trim() || 4; }
+        catch { try { n = +run("nproc", []).out.trim() || 4; } catch { n = 4; } }
         o.jobs = Math.max(1, n - 2);
     }
     return o;
