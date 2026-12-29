@@ -857,7 +857,8 @@ if (!which("python3")) {
     "        if p == '/cd/hidden': return self.reply(200, b'should-not-be-fetched', {'Content-Type': 'text/html'})",
     "        return self.reply(404, b'nope')",
     "srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)",
-    "open(sys.argv[1], 'w').write(str(srv.server_address[1]))",
+    "open(sys.argv[1] + '.tmp', 'w').write(str(srv.server_address[1]))",
+    "os.replace(sys.argv[1] + '.tmp', sys.argv[1])",
     "srv.serve_forever()",
   ];
   const T = makeTempDir("bb_scrape_dynorigin");
@@ -866,9 +867,10 @@ if (!which("python3")) {
     // SELF-BOUND: the mock kills itself after 30s even if this suite is (d.ts L4374 aside) killed mid-run.
     spawnHelper("python3 " + T + "/dynorigin.py " + T + "/port > " + T + "/log 2>&1");
     let pport = 0;
-    for (let i = 0; i < 60 && !pport; i++) {
-      try { pport = parseInt(readFile(new Path(T + "/port")).trim(), 10); }
-      catch (e) { await new Promise((res) => setTimeout(res, 50)); }
+    for (let i = 0; i < 200 && !(pport > 0); i++) {
+      try { pport = parseInt(readFile(new Path(T + "/port")).trim(), 10) || 0; }
+      catch (e) { pport = 0; }
+      if (!(pport > 0)) await new Promise((res) => setTimeout(res, 50));
     }
     assert(pport > 0, "mock origin started on an ephemeral port, log: " + T + "/log");
     const PB = "http://127.0.0.1:" + pport;

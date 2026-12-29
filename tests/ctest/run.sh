@@ -661,6 +661,17 @@ _docker_uring(){  # $1 = name, $2 = test source, $3 = out name, $4.. extra defin
      -lpthread -luring -o /tmp/$out \
      && /tmp/$out"
 }
+_rosetta_has_avx2(){
+  mkdir -p .obj/x86
+  if [ ! -x .obj/x86/rosetta_avx2_probe ]; then
+    local p=".obj/x86/rosetta_avx2_probe.$$"
+    clang -arch x86_64 -x c - -o "$p" <<'EOF' 2>/dev/null || { rm -f "$p"; return 1; }
+int main(void) { return __builtin_cpu_supports("avx2") ? 0 : 1; }
+EOF
+    mv -f "$p" .obj/x86/rosetta_avx2_probe
+  fi
+  ROSETTA_ADVERTISE_AVX=1 .obj/x86/rosetta_avx2_probe >/dev/null 2>&1
+}
 _par_cc(){
   local dir="$1" j="$2" s o rc=0
   shift 2
@@ -846,8 +857,14 @@ case "$1" in
     for h in test_simd_tiers test_simd_f64 test_simd_int test_simd_reductions test_text_kernels test_utf16_kernels test_simd_bitmap test_simd_i8 test_simd_diff; do
       [ -f ".obj/x86/$h.fail" ] && { rm -f ".obj/x86/$h.fail"; echo "FAIL: test-simd-x86: $h does not build for x86_64"; return 1; }
     done
+    local x86_modes="sse4.2"
+    if _rosetta_has_avx2; then
+      x86_modes="sse4.2 avx2"
+    else
+      echo "SKIP: test-simd-x86: Rosetta 2 on this host does not advertise AVX2 (running sse4.2 tier only)"
+    fi
     for h in test_simd_tiers test_simd_f64 test_simd_int test_simd_reductions test_text_kernels test_utf16_kernels test_simd_bitmap test_simd_i8 test_simd_diff; do
-      for mode in sse4.2 avx2; do
+      for mode in $x86_modes; do
         if [ "$mode" = avx2 ]; then
           out=$(ROSETTA_ADVERTISE_AVX=1 ".obj/x86/$h" 2>&1); rc=$?
           want='avx2=1|AVX2=1|tier: avx2'
@@ -1007,10 +1024,15 @@ case "$1" in
     mkdir -p .obj/x86
     local x86t="-arch x86_64 -w -ffp-contract=off -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -std=gnu17 -Isrc/core -Isrc" xo xrc
     # shellcheck disable=SC2086
-    local xt
+    local xt x86_modes="sse4.2"
+    if _rosetta_has_avx2; then
+      x86_modes="sse4.2 avx2"
+    else
+      echo "SKIP: test-tensork-x86: Rosetta 2 on this host does not advertise AVX2 (running sse4.2 tier only)"
+    fi
     for xt in test_tensork_core test_tensork_ops test_tensork_bert; do
       clang $x86t tests/nn/$xt.c $(core_lib_srcs tensork) $(core_lib_srcs simdk) -lm -lpthread -o .obj/x86/$xt || { echo "FAIL: test-tensork-x86: $xt does not build for x86_64"; return 1; }
-      for xo in sse4.2 avx2; do
+      for xo in $x86_modes; do
         if [ "$xo" = avx2 ]; then xrc=$(ROSETTA_ADVERTISE_AVX=1 .obj/x86/$xt 2>&1); else xrc=$(.obj/x86/$xt 2>&1); fi
         printf "%s\n" "$xrc" | tail -3
         printf "%s\n" "$xrc" | grep -q "all passed" || { echo "FAIL: test-tensork-x86 $xt on the $xo tier"; return 1; }
@@ -1030,11 +1052,16 @@ case "$1" in
       return 0
     fi
     mkdir -p .obj/x86
-    local sko skm
+    local sko skm sk_modes="0"
+    if _rosetta_has_avx2; then
+      sk_modes="0 1"
+    else
+      echo "SKIP: test-sketchk-x86: Rosetta 2 on this host does not advertise AVX2 (running sse4.2/v128 kernels only)"
+    fi
     # shellcheck disable=SC2046
     clang -arch x86_64 -w -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -std=gnu17 -funsigned-char -Isrc/core -Isrc \
       tests/nlp/test_sketchk.c src/core/dyn-hash.c $(core_lib_srcs textk) $(core_lib_srcs simdk) $(core_lib_srcs unicode-width) -lm -o .obj/x86/test_sketchk || { echo "FAIL: test-sketchk does not build for x86_64"; return 1; }
-    for skm in 0 1; do
+    for skm in $sk_modes; do
       sko=$(ROSETTA_ADVERTISE_AVX=$skm .obj/x86/test_sketchk 2>&1)
       printf '%s\n' "$sko" | tail -4
       printf '%s\n' "$sko" | grep -q "all passed" || { echo "FAIL: test-sketchk-x86 (avx=$skm)"; return 1; }
