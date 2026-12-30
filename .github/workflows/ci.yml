@@ -827,7 +827,9 @@ jobs:
   # ---------------------------------------------------------------------------
   macos-full-gate:
     name: Full Gate (macos arm64)
-    needs: [plan, test-data]
+    # Wait for build-linux (~8-10m) so iOS Simulator finishes and releases macos-15
+    # before this job enters the macOS queue, and avoid burning macOS runners if Linux build fails.
+    needs: [plan, test-data, build-linux]
     if: needs.plan.outputs.run_build == 'true'
     runs-on: macos-15
     timeout-minutes: 180

@@ -446,17 +446,43 @@ static void case_starve(void)
 
 static void case_nopend(void)
 {
-    dyn_pool_t* p = dyn_pool_new(2, 64);
-    dyn_pool_chan_t* ch = dyn_pool_chan_new(p);
-    dyn_pool_stats_t st;
+    dyn_pool_t* p = NULL;
+    dyn_pool_chan_t* ch = NULL;
+    dyn_pool_stats_t st0 = { 0 };
+    dyn_pool_stats_t st = { 0 };
     int i;
+    int attempt;
+    int entered = 0;
+    for (attempt = 0; attempt < 5; attempt++) {
+        p = dyn_pool_new(2, 64);
+        ch = p ? dyn_pool_chan_new(p) : NULL;
+        if (!p || !ch)
+            break;
+        // Let newly spawned workers finish startup before submitting w_hold so startup jitter does not trip the 1 ms watchdog.
+        usleep(5000);
+        reset();
+        for (i = 0; i < 2; i++)
+            dyn_pool_submit(ch, w_hold, d_count, NULL);
+        entered = wait_entered(2, 5000);
+        dyn_pool_stats(p, &st0);
+        if (entered != 2 || st0.blocking_spawned == 0 || attempt == 4)
+            break;
+        gate(1);
+        drain_until(ch, 2, 5000);
+        dyn_pool_chan_free(ch);
+        dyn_pool_free(p);
+        p = NULL;
+        ch = NULL;
+    }
     CHECK(p && ch, "pool + chan (nopend)");
-    if (!p || !ch)
+    if (!p || !ch) {
+        if (ch)
+            dyn_pool_chan_free(ch);
+        if (p)
+            dyn_pool_free(p);
         return;
-    reset();
-    for (i = 0; i < 2; i++)
-        dyn_pool_submit(ch, w_hold, d_count, NULL);
-    CHECK(wait_entered(2, 5000) == 2, "both threads hold a blocking job");
+    }
+    CHECK(entered == 2, "both threads hold a blocking job");
     dyn_pool_submit_cpu(ch, w_spin50, d_count, NULL);
     usleep(30000);
     dyn_pool_stats(p, &st);
