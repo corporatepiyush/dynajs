@@ -531,11 +531,12 @@ static void mlk_ukern_4x4_neon(size_t kc, const double* restrict pa,
 
 double mlk_dot_wide(const double* a, const double* b, size_t n)
 {
+#ifdef MLK_HAVE_NEON
+    return mlk_dot_neon(a, b, n);
+#else
 #ifdef MLK_HAVE_X86
     if (mlk_has_avx2())
         return mlk_dot_avx2(a, b, n);
-#elif defined(MLK_HAVE_NEON)
-    return mlk_dot_neon(a, b, n);
 #endif
     {
         double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
@@ -550,15 +551,17 @@ double mlk_dot_wide(const double* a, const double* b, size_t n)
             s0 += a[j] * b[j];
         return (s0 + s1) + (s2 + s3);
     }
+#endif
 }
 
 double mlk_sqdist_wide(const double* a, const double* b, size_t n)
 {
+#ifdef MLK_HAVE_NEON
+    return mlk_sqdist_neon(a, b, n);
+#else
 #ifdef MLK_HAVE_X86
     if (mlk_has_avx2())
         return mlk_sqdist_avx2(a, b, n);
-#elif defined(MLK_HAVE_NEON)
-    return mlk_sqdist_neon(a, b, n);
 #endif
     {
         double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
@@ -577,19 +580,20 @@ double mlk_sqdist_wide(const double* a, const double* b, size_t n)
         }
         return (s0 + s1) + (s2 + s3);
     }
+#endif
 }
 
 void mlk_axpy_wide(double* restrict y, double alpha,
     const double* restrict x, size_t n)
 {
+#ifdef MLK_HAVE_NEON
+    mlk_axpy_neon(y, alpha, x, n);
+#else
 #ifdef MLK_HAVE_X86
     if (mlk_has_avx2()) {
         mlk_axpy_avx2(y, alpha, x, n);
         return;
     }
-#elif defined(MLK_HAVE_NEON)
-    mlk_axpy_neon(y, alpha, x, n);
-    return;
 #endif
     {
         size_t j = 0;
@@ -602,6 +606,7 @@ void mlk_axpy_wide(double* restrict y, double alpha,
         for (; j < n; j++)
             y[j] += alpha * x[j];
     }
+#endif
 }
 
 double mlk_wsqdist(const double* x, const double* mu, const double* iv, size_t n)
@@ -967,6 +972,7 @@ void mlk_gemm_nn(const double* A, size_t lda, const double* B, size_t ldb,
 
 #define MLK_SYRK_RB 64u
 
+#ifndef MLK_HAVE_NEON
 static void mlk_ukern_4x4_scalar(size_t kc, const double* restrict pa,
     const double* restrict pb, double* restrict c, size_t ldc)
 {
@@ -1018,6 +1024,7 @@ static void mlk_ukern_4x4_scalar(size_t kc, const double* restrict pa,
     c[3u * ldc + 2u] = c32;
     c[3u * ldc + 3u] = c33;
 }
+#endif
 
 static void mlk_syrk_block_accum(const double* Xt_w, const double* Xt,
     size_t nr, size_t cols, double* C, size_t ldc, int use_avx2,
@@ -1059,11 +1066,12 @@ static void mlk_syrk_block_accum(const double* Xt_w, const double* Xt,
             if (use_avx2)
                 mlk_ukern_4x4_avx2(nr, pa, pb8, tile, 4u);
             else
+                mlk_ukern_4x4_scalar(nr, pa, pb8, tile, 4u);
 #elif defined(MLK_HAVE_NEON)
             mlk_ukern_4x4_neon(nr, pa, pb8, tile, 4u);
-            if (0)
+#else
+            mlk_ukern_4x4_scalar(nr, pa, pb8, tile, 4u);
 #endif
-                mlk_ukern_4x4_scalar(nr, pa, pb8, tile, 4u);
             for (u = 0; u < 4u; u++)
                 for (v = u; v < 4u; v++)
                     C[(a + u) * ldc + (a + v)] += tile[u * 4u + v];
@@ -1109,11 +1117,12 @@ static void mlk_syrk_block_accum(const double* Xt_w, const double* Xt,
             if (use_avx2)
                 mlk_ukern_4x4_avx2(nr, pa, pb8, C + a * ldc + b, ldc);
             else
+                mlk_ukern_4x4_scalar(nr, pa, pb8, C + a * ldc + b, ldc);
 #elif defined(MLK_HAVE_NEON)
             mlk_ukern_4x4_neon(nr, pa, pb8, C + a * ldc + b, ldc);
-            if (0)
+#else
+            mlk_ukern_4x4_scalar(nr, pa, pb8, C + a * ldc + b, ldc);
 #endif
-                mlk_ukern_4x4_scalar(nr, pa, pb8, C + a * ldc + b, ldc);
         }
         for (; b < cols; b++) {
             double t[4];
