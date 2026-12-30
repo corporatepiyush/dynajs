@@ -26,16 +26,36 @@ int dyn_tree_fit_one(JSContext* ctx, dyn_tree_t* t, const double* X,
 
 static JSValue dyn_ml_idx_array(JSContext* ctx, const uint32_t* v, size_t n)
 {
-    JSValue a = JS_NewArray(ctx);
+    JSValue stk[256];
+    JSValue* vals = stk;
+    JSValue a;
     size_t i;
+
+    dyn_fiber_onjs();
+    if (n == 0)
+        return (JS_NewArray)(ctx);
+    if (n <= (size_t)INT_MAX) {
+        if (n > 256u) {
+            vals = (JSValue*)malloc(n * sizeof(JSValue));
+            if (!vals)
+                return (JS_ThrowOutOfMemory)(ctx);
+        }
+        for (i = 0; i < n; i++)
+            vals[i] = (JS_NewUint32)(ctx, v[i]);
+        a = (JS_NewArrayFrom)(ctx, (int)n, vals);
+        if (vals != stk)
+            free(vals);
+        return a;
+    }
+    a = (JS_NewArray)(ctx);
     if (JS_IsException(a))
         return a;
     for (i = 0; i < n; i++) {
-        if (JS_DefinePropertyValueUint32(ctx, a, (uint32_t)i,
-                JS_NewUint32(ctx, v[i]),
+        if ((JS_DefinePropertyValueUint32)(ctx, a, (uint32_t)i,
+                (JS_NewUint32)(ctx, v[i]),
                 JS_PROP_C_W_E)
             < 0) {
-            JS_FreeValue(ctx, a);
+            (JS_FreeValue)(ctx, a);
             return JS_EXCEPTION;
         }
     }

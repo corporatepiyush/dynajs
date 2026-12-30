@@ -506,6 +506,240 @@ static void test_persist_framed(void)
     free(b);
 }
 
+static void test_simd_blas(void)
+{
+    static const size_t lens[] = { 0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 33, 129 };
+    double a[130], b[130], w[130], y1[130], y2[130];
+    size_t li, i;
+    int bad = 0;
+
+    for (i = 0; i < 130; i++) {
+        a[i] = ((double)(i % 17) - 8.0) * 0.375;
+        b[i] = ((double)(i % 13) - 6.0) * 0.25;
+        w[i] = 0.5 + (double)(i % 7) * 0.25;
+    }
+    for (li = 0; li < sizeof(lens) / sizeof(lens[0]); li++) {
+        size_t n = lens[li];
+        double d_ref = 0.0, s_ref = 0.0, ws_ref = 0.0;
+        for (i = 0; i < n; i++) {
+            double diff = a[i] - b[i];
+            d_ref += a[i] * b[i];
+            s_ref += diff * diff;
+            ws_ref += diff * diff * w[i];
+        }
+        if (fabs(mlk_dot_wide(a, b, n) - d_ref) > 1e-11 * (fabs(d_ref) + 1.0))
+            bad++;
+        if (fabs(mlk_sqdist_wide(a, b, n) - s_ref) > 1e-11 * (fabs(s_ref) + 1.0))
+            bad++;
+        if (fabs(mlk_wsqdist(a, b, w, n) - ws_ref) > 1e-11 * (fabs(ws_ref) + 1.0))
+            bad++;
+        memcpy(y1, a, n * sizeof(double));
+        memcpy(y2, a, n * sizeof(double));
+        mlk_axpy_wide(y1, -1.75, b, n);
+        for (i = 0; i < n; i++)
+            y2[i] += -1.75 * b[i];
+        for (i = 0; i < n; i++)
+            if (fabs(y1[i] - y2[i]) > 1e-12)
+                bad++;
+    }
+    CHECK(bad == 0, "SIMD wide dot/sqdist/wsqdist/axpy match scalar across all tail lengths (%d bad)", bad);
+
+    /* GEMM NT, GEMM NN, and SYRK upper on non-tile-aligned sizes */
+    {
+        enum { M = 37,
+            N = 29,
+            K = 53 };
+        double A[M * K], B[N * K], Bn[K * N], C[M * N], S[K * K];
+        size_t r, c, k;
+        double max_err = 0.0;
+        for (i = 0; i < M * K; i++)
+            A[i] = ((double)(rnd() % 200) - 100.0) * 0.01;
+        for (i = 0; i < N * K; i++)
+            B[i] = ((double)(rnd() % 200) - 100.0) * 0.01;
+        for (i = 0; i < K * N; i++)
+            Bn[i] = ((double)(rnd() % 200) - 100.0) * 0.01;
+
+        mlk_gemm_nt(A, K, B, K, C, N, M, N, K, 1.0, 0.0);
+        for (r = 0; r < M; r++)
+            for (c = 0; c < N; c++) {
+                double ref = 0.0;
+                for (k = 0; k < K; k++)
+                    ref += A[r * K + k] * B[c * K + k];
+                if (fabs(C[r * N + c] - ref) > max_err)
+                    max_err = fabs(C[r * N + c] - ref);
+            }
+        CHECK(max_err < 1e-11, "mlk_gemm_nt matches scalar (err=%.3e)", max_err);
+
+        max_err = 0.0;
+        mlk_gemm_nn(A, K, Bn, N, C, N, M, N, K, 1.0, 0.0);
+        for (r = 0; r < M; r++)
+            for (c = 0; c < N; c++) {
+                double ref = 0.0;
+                for (k = 0; k < K; k++)
+                    ref += A[r * K + k] * Bn[k * N + c];
+                if (fabs(C[r * N + c] - ref) > max_err)
+                    max_err = fabs(C[r * N + c] - ref);
+            }
+        CHECK(max_err < 1e-11, "mlk_gemm_nn matches scalar (err=%.3e)", max_err);
+
+        max_err = 0.0;
+        memset(S, 0, sizeof(S));
+        CHECK(mlk_syrk_upper(A, K, NULL, NULL, NULL, M, K, S, K, NULL, NULL, NULL, NULL) == 0,
+            "mlk_syrk_upper succeeds");
+        for (r = 0; r < K; r++)
+            for (c = r; c < K; c++) {
+                double ref = 0.0;
+                for (k = 0; k < M; k++)
+                    ref += A[k * K + r] * A[k * K + c];
+                if (fabs(S[r * K + c] - ref) > max_err)
+                    max_err = fabs(S[r * K + c] - ref);
+            }
+        CHECK(max_err < 1e-11, "mlk_syrk_upper matches scalar (err=%.3e)", max_err);
+    }
+}
+
+static void test_ldlt_and_sym_eig(void)
+{
+    /* Blocked LDLT: verify residual, exact small system, upper-triangle preservation, singular fail */
+    static const size_t sizes[] = { 1, 2, 3, 16, 65, 97 };
+    size_t si, i, j;
+    for (si = 0; si < sizeof(sizes) / sizeof(sizes[0]); si++) {
+        size_t n = sizes[si];
+        double* M = (double*)calloc(n * n, sizeof(double));
+        double* A = (double*)calloc(n * n, sizeof(double));
+        double* Asave = (double*)malloc(n * n * sizeof(double));
+        double* xtrue = (double*)malloc(n * sizeof(double));
+        double* b = (double*)calloc(n, sizeof(double));
+        double max_err = 0.0;
+        int up_ok = 1;
+        if (!M || !A || !Asave || !xtrue || !b)
+            abort();
+        for (i = 0; i < n; i++) {
+            xtrue[i] = (double)(i + 1) * 0.5 - 1.25;
+            for (j = 0; j < n; j++)
+                M[i * n + j] = ((double)(rnd() % 100) - 50.0) * 0.02;
+        }
+        CHECK(mlk_syrk_upper(M, n, NULL, NULL, NULL, n, n, A, n, NULL, NULL, NULL, NULL) == 0,
+            "syrk for LDLT n=%zu", n);
+        for (i = 0; i < n; i++) {
+            A[i * n + i] += 2.5;
+            for (j = i + 1; j < n; j++)
+                A[j * n + i] = A[i * n + j];
+        }
+        memcpy(Asave, A, n * n * sizeof(double));
+        for (i = 0; i < n; i++)
+            for (j = 0; j < n; j++)
+                b[i] += A[i * n + j] * xtrue[j];
+        CHECK(mlk_cholesky_solve(A, b, n, 1e-12) == 0, "LDLT solve succeeds n=%zu", n);
+        for (i = 0; i < n; i++)
+            if (fabs(b[i] - xtrue[i]) > max_err)
+                max_err = fabs(b[i] - xtrue[i]);
+        for (i = 0; i < n; i++)
+            for (j = i; j < n; j++)
+                if (A[i * n + j] != Asave[i * n + j])
+                    up_ok = 0;
+        CHECK(max_err < 1e-10, "LDLT accuracy n=%zu err=%.3e", n, max_err);
+        CHECK(up_ok, "LDLT preserves upper triangle and diagonal n=%zu", n);
+        free(M);
+        free(A);
+        free(Asave);
+        free(xtrue);
+        free(b);
+    }
+    {
+        double S[4] = { 1, 2, 2, 4 }, b[2] = { 1, 2 };
+        CHECK(mlk_cholesky_solve(S, b, 2, 1e-12) != 0, "LDLT rejects singular matrix");
+    }
+
+    /* Householder + QL mlk_sym_eig on tridiag(-1,2,-1) and degenerate repeated eigenvalues */
+    {
+        static const size_t esizes[] = { 1, 2, 6, 33, 70 };
+        for (si = 0; si < sizeof(esizes) / sizeof(esizes[0]); si++) {
+            size_t n = esizes[si];
+            double* A = (double*)calloc(n * n, sizeof(double));
+            double* Aorig = (double*)calloc(n * n, sizeof(double));
+            double* V = (double*)calloc(n * n, sizeof(double));
+            double* ev = (double*)calloc(n, sizeof(double));
+            double* want = (double*)calloc(n, sizeof(double));
+            double ev_err = 0.0, orth_err = 0.0, res_err = 0.0;
+            size_t k;
+            if (!A || !Aorig || !V || !ev || !want)
+                abort();
+            for (i = 0; i < n; i++) {
+                A[i * n + i] = 2.0;
+                if (i + 1 < n)
+                    A[i * n + i + 1] = A[(i + 1) * n + i] = -1.0;
+            }
+            memcpy(Aorig, A, n * n * sizeof(double));
+            CHECK(mlk_sym_eig(A, ev, V, n) == 0, "mlk_sym_eig succeeds n=%zu", n);
+            for (k = 1; k <= n; k++)
+                want[k - 1] = 2.0 - 2.0 * cos((double)k * 3.14159265358979323846 / (double)(n + 1));
+            qsort(want, n, sizeof(double), dcmp);
+            for (i = 0; i < n; i++) {
+                for (j = 0; j < n; j++) {
+                    double d = mlk_dot_wide(V + i * n, V + j * n, n);
+                    double e = fabs(d - (i == j ? 1.0 : 0.0));
+                    if (e > orth_err)
+                        orth_err = e;
+                }
+                for (j = 0; j < n; j++) {
+                    double av = mlk_dot_wide(Aorig + j * n, V + i * n, n);
+                    double e = fabs(av - ev[i] * V[i * n + j]);
+                    if (e > res_err)
+                        res_err = e;
+                }
+            }
+            qsort(ev, n, sizeof(double), dcmp);
+            for (i = 0; i < n; i++) {
+                double diff = fabs(ev[i] - want[i]);
+                if (diff > ev_err)
+                    ev_err = diff;
+            }
+            CHECK(ev_err < 1e-11 && orth_err < 1e-11 && res_err < 1e-11,
+                "mlk_sym_eig n=%zu ev=%.2e orth=%.2e res=%.2e", n, ev_err, orth_err, res_err);
+            free(A);
+            free(Aorig);
+            free(V);
+            free(ev);
+            free(want);
+        }
+    }
+    /* Degenerate repeated eigenvalues (identity + rank-1) */
+    {
+        enum { N = 8 };
+        double A[N * N], V[N * N], ev[N];
+        memset(A, 0, sizeof(A));
+        for (i = 0; i < N; i++)
+            A[i * N + i] = (i < 4) ? 3.0 : 1.0;
+        CHECK(mlk_sym_eig(A, ev, V, N) == 0, "mlk_sym_eig degenerate succeeds");
+        qsort(ev, N, sizeof(double), dcmp);
+        CHECK(fabs(ev[0] - 1.0) < 1e-12 && fabs(ev[3] - 1.0) < 1e-12
+                && fabs(ev[4] - 3.0) < 1e-12 && fabs(ev[7] - 3.0) < 1e-12,
+            "mlk_sym_eig recovers degenerate repeated eigenvalues");
+    }
+}
+
+static void test_radix_buf(void)
+{
+    enum { N = 600 };
+    dyn_tree_kv_t a[N], tmp[N];
+    size_t i;
+    int bad = 0;
+    for (i = 0; i < N; i++) {
+        a[i].key = (i % 7 == 0) ? -0.0 : ((i % 7 == 1) ? 0.0 : ((double)((int)(i % 19) - 9) * 1.25));
+        a[i].row = (uint32_t)i;
+        a[i].pad = 0u;
+    }
+    CHECK(dyn_ml_kv_radix_buf(a, N, tmp) == 0, "dyn_ml_kv_radix_buf succeeds");
+    for (i = 1; i < N; i++) {
+        if (a[i - 1].key > a[i].key)
+            bad++;
+        if (a[i - 1].key == a[i].key && a[i - 1].row > a[i].row)
+            bad++;
+    }
+    CHECK(bad == 0, "dyn_ml_kv_radix_buf is sorted and stable with -0.0/+0.0 (%d bad)", bad);
+}
+
 int main(void)
 {
     test_solve();
@@ -517,6 +751,9 @@ int main(void)
     test_persist_linear();
     test_persist_forest();
     test_persist_framed();
+    test_simd_blas();
+    test_ldlt_and_sym_eig();
+    test_radix_buf();
     printf("test_mlk_core: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

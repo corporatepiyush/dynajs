@@ -25,7 +25,7 @@ static int dyn_linreg_solve(JSContext* ctx, dyn_linreg_t* m, const double* X,
     const double* sw, const dyn_csr_t* S)
 {
     size_t p = cols + 1;
-    double *AtA, *Aty, *coef;
+    double *AtA, *Aty, *coef, *bsave = NULL;
     dyn_csr_ent_t* ent = NULL;
     size_t i, a, bcol;
 
@@ -38,11 +38,13 @@ static int dyn_linreg_solve(JSContext* ctx, dyn_linreg_t* m, const double* X,
     }
     AtA = (double*)calloc(dyn_sat_mul(p, p), sizeof(double));
     Aty = (double*)calloc(p, sizeof(double));
-    coef = (double*)malloc(cols * sizeof(double));
-    if (!AtA || !Aty || !coef) {
+    coef = (double*)calloc(cols, sizeof(double));
+    bsave = (double*)malloc(p * sizeof(double));
+    if (!AtA || !Aty || !coef || !bsave) {
         free(AtA);
         free(Aty);
         free(coef);
+        free(bsave);
         JS_ThrowOutOfMemory(ctx);
         return -1;
     }
@@ -53,11 +55,10 @@ static int dyn_linreg_solve(JSContext* ctx, dyn_linreg_t* m, const double* X,
             free(AtA);
             free(Aty);
             free(coef);
+            free(bsave);
             JS_ThrowOutOfMemory(ctx);
             return -1;
         }
-    }
-    if (S) {
         for (i = 0; i < S->rows; i++) {
             int bad_nan = 0;
             long n = dyn_csr_row_reading(S, i, ent, &bad_nan);
@@ -67,6 +68,7 @@ static int dyn_linreg_solve(JSContext* ctx, dyn_linreg_t* m, const double* X,
                 free(AtA);
                 free(Aty);
                 free(coef);
+                free(bsave);
                 free(ent);
                 JS_ThrowRangeError(ctx,
                     "ml.fit: X contains a %s value; fit rejects missing data. Use "
@@ -77,75 +79,50 @@ static int dyn_linreg_solve(JSContext* ctx, dyn_linreg_t* m, const double* X,
             for (ka = 0; ka < n; ka++) {
                 size_t acol = ent[ka].col;
                 double va = wi * ent[ka].val;
+                double* row_a = AtA + acol * p;
                 Aty[acol] += va * y[i];
-                for (kb = ka; kb < n; kb++) {
-                    double pr = va * ent[kb].val;
-                    AtA[acol * p + ent[kb].col] += pr;
-                }
-                AtA[acol * p + cols] += va;
+                for (kb = ka; kb < n; kb++)
+                    row_a[ent[kb].col] += va * ent[kb].val;
+                row_a[cols] += va;
             }
             Aty[cols] += wi * y[i];
             AtA[cols * p + cols] += wi;
         }
-    } else if (!sw) {
-        for (i = 0; i < rows; i++) {
-            const double* xi = X + i * cols;
-            for (a = 0; a < cols; a++) {
-                double va = xi[a];
-                Aty[a] += va * y[i];
-                dyn_ml_axpy(AtA + a * p + a, va, xi + a, cols - a);
-                AtA[a * p + cols] += va;
-            }
-            Aty[cols] += y[i];
-            AtA[cols * p + cols] += 1.0;
-        }
+        free(ent);
+        ent = NULL;
     } else {
-        for (i = 0; i < rows; i++) {
-            const double* xi = X + i * cols;
-            double wi = sw[i];
-            for (a = 0; a < cols; a++) {
-                double va = wi * xi[a];
-                Aty[a] += va * y[i];
-                dyn_ml_axpy(AtA + a * p + a, va, xi + a, cols - a);
-                AtA[a * p + cols] += va;
-            }
-            Aty[cols] += wi * y[i];
-            AtA[cols * p + cols] += wi;
-        }
-    }
-    {
-        double ascale = 0.0, *Asave, *bsave;
-
-        for (a = 0; a < p; a++) {
-            for (bcol = a + 1; bcol < p; bcol++)
-                AtA[bcol * p + a] = AtA[a * p + bcol];
-            if (AtA[a * p + a] > ascale)
-                ascale = AtA[a * p + a];
-        }
-        Asave = (double*)malloc(dyn_sat_mul3(p, p, sizeof(double)));
-        bsave = (double*)malloc(p * sizeof(double));
-        if (!Asave || !bsave) {
-            free(Asave);
-            free(bsave);
+        /* Reuse zeroed coef[] temporarily as col_sum[] for intercept column. */
+        if (mlk_syrk_upper(X, cols, sw, NULL, y, rows, cols,
+                AtA, p, coef, Aty, &Aty[cols], &AtA[cols * p + cols])
+            != 0) {
             free(AtA);
             free(Aty);
             free(coef);
-            free(ent);
+            free(bsave);
             JS_ThrowOutOfMemory(ctx);
             return -1;
         }
-        memcpy(Asave, AtA, (size_t)p * p * sizeof(*Asave));
+        for (a = 0; a < cols; a++)
+            AtA[a * p + cols] = coef[a];
+    }
+
+    {
+        double ascale = 0.0;
+        for (a = 0; a < p; a++)
+            if (AtA[a * p + a] > ascale)
+                ascale = AtA[a * p + a];
         memcpy(bsave, Aty, p * sizeof(*bsave));
-        if (dyn_solve(AtA, Aty, p, ascale * DYN_SOLVE_MIN_PIVOT) != 0) {
+
+        // Blocked Cholesky reads only upper triangle + diag and writes only
+        // strict lower triangle, avoiding an O(p^2) Asave backup copy.
+        if (mlk_cholesky_solve(AtA, Aty, p, ascale * DYN_SOLVE_MIN_PIVOT) != 0) {
             double wscale = 1.0;
-            memcpy(AtA, Asave, (size_t)p * p * sizeof(*AtA));
             memcpy(Aty, bsave, p * sizeof(*Aty));
             if (sw && rows) {
                 double wmax = 0.0, wsum = 0.0;
-                for (i = 0; i < rows; i++) {
+                for (i = 0; i < rows; i++)
                     if (sw[i] > wmax)
                         wmax = sw[i];
-                }
                 if (wmax > 0.0 && isfinite(wmax)) {
                     for (i = 0; i < rows; i++)
                         wsum += sw[i] / wmax;
@@ -153,29 +130,36 @@ static int dyn_linreg_solve(JSContext* ctx, dyn_linreg_t* m, const double* X,
                 }
             }
             if (wscale != 1.0) {
+                double inv_w = 1.0 / wscale;
                 for (a = 0; a < p; a++) {
-                    for (bcol = 0; bcol < p; bcol++)
-                        AtA[a * p + bcol] /= wscale;
-                    Aty[a] /= wscale;
+                    double* row_a = AtA + a * p;
+                    for (bcol = a; bcol < p; bcol++)
+                        row_a[bcol] *= inv_w;
+                    Aty[a] *= inv_w;
+                    bsave[a] = Aty[a];
                 }
             }
             for (a = 0; a < p; a++)
                 AtA[a * p + a] += DYN_RIDGE;
-            if (dyn_solve(AtA, Aty, p, 0.0)) {
-                free(Asave);
-                free(bsave);
-                free(AtA);
-                free(Aty);
-                free(coef);
-                free(ent);
-                JS_ThrowInternalError(ctx,
-                    "ml.fit: LinearRegression: singular system");
-                return -1;
+
+            if (mlk_cholesky_solve(AtA, Aty, p, 0.0) != 0) {
+                memcpy(Aty, bsave, p * sizeof(*Aty));
+                for (a = 0; a < p; a++)
+                    for (bcol = a + 1u; bcol < p; bcol++)
+                        AtA[bcol * p + a] = AtA[a * p + bcol];
+                if (dyn_solve(AtA, Aty, p, 0.0)) {
+                    free(bsave);
+                    free(AtA);
+                    free(Aty);
+                    free(coef);
+                    JS_ThrowInternalError(ctx,
+                        "ml.fit: LinearRegression: singular system");
+                    return -1;
+                }
             }
         }
-        free(Asave);
-        free(bsave);
     }
+
     for (a = 0; a < cols; a++)
         coef[a] = Aty[a];
     free(m->coef);
@@ -183,9 +167,9 @@ static int dyn_linreg_solve(JSContext* ctx, dyn_linreg_t* m, const double* X,
     m->intercept = Aty[cols];
     m->n_features = cols;
     m->fitted = 1;
+    free(bsave);
     free(AtA);
     free(Aty);
-    free(ent);
     return 0;
 }
 
@@ -287,17 +271,66 @@ JSValue dyn_linreg_intercept_get(JSContext* ctx, JSValueConst this_val)
     return JS_NewFloat64(ctx, m->fitted ? m->intercept : 0.0);
 }
 
+typedef struct {
+    const double* X;
+    const dyn_csr_t* S;
+    const double* coef;
+    double intercept;
+    double* yout;
+    size_t rows;
+    size_t cols;
+} linreg_pred_par_t;
+
+static void linreg_pred_worker(void* arg, unsigned worker, unsigned nworkers,
+    mlk_par_ctx_t* bar)
+{
+    const linreg_pred_par_t* p = (const linreg_pred_par_t*)arg;
+    size_t i0 = (p->rows * (size_t)worker) / (size_t)nworkers;
+    size_t i1 = (p->rows * (size_t)(worker + 1u)) / (size_t)nworkers;
+    const double* coef = p->coef;
+    double intercept = p->intercept;
+    double* yout = p->yout;
+    size_t cols = p->cols;
+    size_t i;
+
+    (void)bar;
+    if (p->S) {
+        const dyn_csr_t* S = p->S;
+        for (i = i0; i < i1; i++) {
+            size_t k0 = S->ptr[i];
+            size_t nz = S->ptr[i + 1u] - k0;
+            yout[i] = intercept + dyn_csr_dot(S->val + k0, S->col + k0, nz, coef);
+        }
+        return;
+    }
+
+    {
+        const double* X = p->X;
+        i = i0;
+        for (; i + 4u <= i1; i += 4u) {
+            double d4[4];
+            mlk_dot4(X + i * cols, X + (i + 1u) * cols,
+                X + (i + 2u) * cols, X + (i + 3u) * cols,
+                coef, cols, d4);
+            yout[i] = intercept + d4[0];
+            yout[i + 1u] = intercept + d4[1];
+            yout[i + 2u] = intercept + d4[2];
+            yout[i + 3u] = intercept + d4[3];
+        }
+        for (; i < i1; i++)
+            yout[i] = intercept + dyn_ml_dot(coef, X + i * cols, cols);
+    }
+}
+
 static JSValue dyn_linreg_predict_impl(JSContext* ctx, JSValueConst this_val,
     int argc, JSValueConst* argv, int into)
 {
     dyn_linreg_t* m;
     dyn_matrix_t mx = { 0 };
     dyn_csr_t* S = NULL;
-    dyn_ml_row_src rs = { 0 };
     double* yout = NULL;
-    size_t i, rows;
+    size_t rows;
     int as_f64 = 0;
-    JSValue result;
     JSValueConst xa, rows_arg, cols_arg;
 
     dyn_ml_into_args(into, argc, argv, &xa, &rows_arg, &cols_arg);
@@ -338,28 +371,32 @@ static JSValue dyn_linreg_predict_impl(JSContext* ctx, JSValueConst this_val,
             return JS_EXCEPTION;
         }
     } else {
-        yout = (double*)malloc(rows * sizeof(double));
+        yout = (double*)malloc((rows ? rows : 1u) * sizeof(double));
         if (!yout) {
             dyn_matrix_free(&mx);
             return JS_ThrowOutOfMemory(ctx);
         }
     }
     dyn_fiber_offload();
-    if (dyn_ml_row_src_init(ctx, &rs, &mx, S)) {
-        if (!into)
-            free(yout);
-        dyn_matrix_free(&mx);
-        return JS_EXCEPTION;
+    {
+        linreg_pred_par_t p;
+        size_t work = S ? S->nnz : rows * m->n_features;
+        unsigned nw = (work >= 32768u && rows >= 256u)
+            ? mlk_par_plan(rows, 256u, 0u)
+            : 1u;
+        p.X = mx.data;
+        p.S = S;
+        p.coef = m->coef;
+        p.intercept = m->intercept;
+        p.yout = yout;
+        p.rows = rows;
+        p.cols = m->n_features;
+        mlk_par_run(nw, linreg_pred_worker, &p);
     }
-    for (i = 0; i < rows; i++)
-        yout[i] = m->intercept + dyn_ml_dot(m->coef, dyn_ml_row_at(&rs, i), m->n_features);
-    dyn_ml_row_src_free(&rs);
     dyn_matrix_free(&mx);
     if (into)
         return JS_NewInt64(ctx, (int64_t)rows);
-    result = dyn_ml_predict_result(ctx, yout, rows, as_f64);
-    free(yout);
-    return result;
+    return dyn_ml_predict_result_take(ctx, yout, rows, as_f64);
 }
 
 JSValue dyn_linreg_predict(JSContext* ctx, JSValueConst this_val,

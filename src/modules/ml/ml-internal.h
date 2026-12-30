@@ -8,6 +8,7 @@
 
 #if defined(CONFIG_NATIVE_MODULES) && defined(CONFIG_NATIVE_MODULE_ML)
 
+#include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -95,6 +96,7 @@ DYN_MUST_USE int dyn_ml_interrupt(JSContext* ctx);
 
 #define JS_GetPropertyStr(...) (dyn_fiber_onjs(), JS_GetPropertyStr(__VA_ARGS__))
 #define JS_NewArray(...) (dyn_fiber_onjs(), JS_NewArray(__VA_ARGS__))
+#define JS_NewArrayFrom(...) (dyn_fiber_onjs(), JS_NewArrayFrom(__VA_ARGS__))
 #define JS_NewInt64(...) (dyn_fiber_onjs(), JS_NewInt64(__VA_ARGS__))
 
 #ifndef DYN_ML_RAW_ENGINE
@@ -129,6 +131,7 @@ DYN_MUST_USE int dyn_ml_interrupt(JSContext* ctx);
 #define JS_NewUint32(...) (dyn_fiber_onjs(), JS_NewUint32(__VA_ARGS__))
 #define JS_NewBool(...) (dyn_fiber_onjs(), JS_NewBool(__VA_ARGS__))
 #define JS_NewArrayBufferCopy(...) (dyn_fiber_onjs(), JS_NewArrayBufferCopy(__VA_ARGS__))
+#define JS_NewArrayBufferTake(...) (dyn_fiber_onjs(), JS_NewArrayBufferTake(__VA_ARGS__))
 #define JS_GetTypedArrayBuffer(...) (dyn_fiber_onjs(), JS_GetTypedArrayBuffer(__VA_ARGS__))
 #define dyn_opts_strict(...) (dyn_fiber_onjs(), dyn_opts_strict(__VA_ARGS__))
 #define JS_GetClassProto(...) (dyn_fiber_onjs(), JS_GetClassProto(__VA_ARGS__))
@@ -219,7 +222,12 @@ DYN_MUST_USE int dyn_ml_ingest_X_w(JSContext* ctx, JSValueConst xv,
 
 JSValue dyn_ml_f64array(JSContext* ctx, const double* v, size_t n);
 
+JSValue dyn_ml_f64array_take(JSContext* ctx, double* v, size_t n);
+
 JSValue dyn_ml_matrix_to_js(JSContext* ctx, const double* v, size_t rows,
+    size_t cols, int flat);
+
+JSValue dyn_ml_matrix_to_js_take(JSContext* ctx, double* v, size_t rows,
     size_t cols, int flat);
 
 JSValue dyn_ml_doubles_to_js(JSContext* ctx, const double* v, size_t n);
@@ -234,6 +242,18 @@ static inline JSValue dyn_ml_predict_result(JSContext* ctx, const double* v, siz
     int as_f64)
 {
     return as_f64 ? dyn_ml_f64array(ctx, v, n) : dyn_ml_doubles_to_js(ctx, v, n);
+}
+
+static inline JSValue dyn_ml_predict_result_take(JSContext* ctx, double* v, size_t n,
+    int as_f64)
+{
+    if (as_f64)
+        return dyn_ml_f64array_take(ctx, v, n);
+    {
+        JSValue r = dyn_ml_doubles_to_js(ctx, v, n);
+        free(v);
+        return r;
+    }
 }
 
 void dyn_ml_into_args(int into, int argc, JSValueConst* argv,
@@ -635,6 +655,30 @@ JSValue dyn_ml_vec_subset(JSContext* ctx, const double* v,
 DYN_MUST_USE int dyn_ml_apply_scorer(JSContext* ctx, JSValueConst scorer,
     JSValueConst yTrue, JSValueConst yPred,
     double* out);
+
+typedef struct {
+    uint32_t* tr;
+    size_t ntr;
+    uint32_t* te;
+    size_t nte;
+} dyn_ml_fold_t;
+
+typedef struct {
+    size_t fold_idx;
+    JSValueConst params;
+    double* score_out;
+} dyn_ml_eval_task_t;
+
+DYN_MUST_USE int dyn_ml_folds_extract(JSContext* ctx, JSValueConst folds,
+    size_t nfold, size_t rows, dyn_ml_fold_t** pout);
+
+void dyn_ml_folds_free(dyn_ml_fold_t* folds, size_t nfold);
+
+DYN_MUST_USE int dyn_ml_eval_batch(JSContext* ctx, JSValueConst factory,
+    int pass_params, JSValueConst scorer, JSValueConst onprogress,
+    const dyn_matrix_t* mx, const double* y, const dyn_ml_fold_t* folds,
+    const dyn_ml_eval_task_t* tasks, size_t ntasks,
+    size_t* done_count, size_t total_work);
 
 DYN_MUST_USE int dyn_ml_score_fold(JSContext* ctx, JSValueConst factory,
     JSValueConst scorer, const dyn_matrix_t* mx,

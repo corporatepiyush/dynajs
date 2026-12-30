@@ -36,7 +36,7 @@ JSValue dyn_kmeans_ctor(JSContext* ctx, JSValueConst new_target,
                 return JS_EXCEPTION;
             }
             if (sv >= 0)
-                seed = (uint64_t)sv + 0x9e3779b97f4a7c15ULL;
+                seed = (uint64_t)(uint32_t)sv + UINT64_C(0x9e3779b97f4a7c15);
         }
         JS_FreeValue(ctx, seed_val);
     }
@@ -108,6 +108,53 @@ JSValue dyn_kmeans_fit(JSContext* ctx, JSValueConst this_val,
     return JS_DupValue(ctx, this_val);
 }
 
+typedef struct {
+    const double* X;
+    const double* cent;
+    double* yout;
+    size_t rows, cols, k;
+} kmeans_pred_par_t;
+
+static void kmeans_pred_worker(void* arg, unsigned worker, unsigned nworkers,
+    mlk_par_ctx_t* bar)
+{
+    const kmeans_pred_par_t* p = (const kmeans_pred_par_t*)arg;
+    size_t i0 = (p->rows * (size_t)worker) / (size_t)nworkers;
+    size_t i1 = (p->rows * (size_t)(worker + 1u)) / (size_t)nworkers;
+    const double* X = p->X;
+    const double* cent = p->cent;
+    double* yout = p->yout;
+    size_t cols = p->cols, k = p->k, i, c;
+
+    (void)bar;
+    for (i = i0; i < i1; i++) {
+        const double* xi = X + i * cols;
+        double best = HUGE_VAL;
+        size_t bl = 0;
+        c = 0;
+        for (; c + 4u <= k; c += 4u) {
+            double d4[4];
+            size_t r;
+            mlk_sqdist4(xi, cent + c * cols, cent + (c + 1u) * cols,
+                cent + (c + 2u) * cols, cent + (c + 3u) * cols, cols, d4);
+            for (r = 0; r < 4u; r++) {
+                if (d4[r] < best) {
+                    best = d4[r];
+                    bl = c + r;
+                }
+            }
+        }
+        for (; c < k; c++) {
+            double d = dyn_ml_sqdist(xi, cent + c * cols, cols);
+            if (d < best) {
+                best = d;
+                bl = c;
+            }
+        }
+        yout[i] = (double)bl;
+    }
+}
+
 static JSValue dyn_kmeans_predict_impl(JSContext* ctx, JSValueConst this_val,
     int argc, JSValueConst* argv, int into)
 {
@@ -115,11 +162,9 @@ static JSValue dyn_kmeans_predict_impl(JSContext* ctx, JSValueConst this_val,
     dyn_matrix_t mx = { 0 };
     dyn_csr_t* S = NULL;
     dyn_ml_row_src rs = { 0 };
-    int* labels = NULL;
     double* yout = NULL;
     size_t rows, i;
     int as_f64 = 0;
-    JSValue result;
     JSValueConst xa, rows_arg, cols_arg;
 
     dyn_ml_into_args(into, argc, argv, &xa, &rows_arg, &cols_arg);
@@ -154,46 +199,51 @@ static JSValue dyn_kmeans_predict_impl(JSContext* ctx, JSValueConst this_val,
             (unsigned long long)m->n_features);
     }
     rows = S ? S->rows : mx.rows;
-    labels = (int*)malloc(rows * sizeof(int));
-    if (!labels) {
-        dyn_matrix_free(&mx);
-        return JS_ThrowOutOfMemory(ctx);
-    }
     if (into) {
         if (dyn_ml_bind_out(ctx, argv[0], rows, &yout)) {
-            free(labels);
             dyn_matrix_free(&mx);
             return JS_EXCEPTION;
         }
     } else {
-        yout = (double*)malloc(rows * sizeof(double));
+        yout = (double*)malloc((rows ? rows : 1u) * sizeof(double));
         if (!yout) {
-            free(labels);
             dyn_matrix_free(&mx);
             return JS_ThrowOutOfMemory(ctx);
         }
     }
     dyn_fiber_offload();
-    if (dyn_ml_row_src_init(ctx, &rs, &mx, S)) {
-        free(labels);
-        if (!into)
-            free(yout);
-        dyn_matrix_free(&mx);
-        return JS_EXCEPTION;
+    if (!S) {
+        kmeans_pred_par_t p;
+        size_t work = rows * m->k * m->n_features;
+        unsigned nw = (work >= 65536u && rows >= 256u)
+            ? mlk_par_plan(rows, 256u, 0u)
+            : 1u;
+        p.X = mx.data;
+        p.cent = m->centroids;
+        p.yout = yout;
+        p.rows = rows;
+        p.cols = m->n_features;
+        p.k = m->k;
+        mlk_par_run(nw, kmeans_pred_worker, &p);
+    } else {
+        if (dyn_ml_row_src_init(ctx, &rs, &mx, S)) {
+            if (!into)
+                free(yout);
+            dyn_matrix_free(&mx);
+            return JS_EXCEPTION;
+        }
+        for (i = 0; i < rows; i++) {
+            int lb = 0;
+            dyn_km_assign(dyn_ml_row_at(&rs, i), 1u, rs.cols,
+                m->centroids, m->k, &lb, NULL);
+            yout[i] = (double)lb;
+        }
+        dyn_ml_row_src_free(&rs);
     }
-    for (i = 0; i < rows; i++)
-        dyn_km_assign(dyn_ml_row_at(&rs, i), 1, rs.cols,
-            m->centroids, m->k, labels + i, NULL);
-    for (i = 0; i < rows; i++)
-        yout[i] = (double)labels[i];
-    free(labels);
-    dyn_ml_row_src_free(&rs);
     dyn_matrix_free(&mx);
     if (into)
         return JS_NewInt64(ctx, (int64_t)rows);
-    result = dyn_ml_predict_result(ctx, yout, rows, as_f64);
-    free(yout);
-    return result;
+    return dyn_ml_predict_result_take(ctx, yout, rows, as_f64);
 }
 
 JSValue dyn_kmeans_predict(JSContext* ctx, JSValueConst this_val,

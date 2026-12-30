@@ -64,10 +64,7 @@ int dyn_ml_parse_jobs(JSContext* ctx, JSValueConst opts,
         }
         if (j < 1) {
             JS_FreeValue(ctx, v);
-            JS_ThrowRangeError(ctx,
-                "dyna:ml nJobs must be at least 1; parallel execution is "
-                "reserved (a Worker cannot receive the estimator factory, "
-                "so folds currently run sequentially)");
+            JS_ThrowRangeError(ctx, "dyna:ml nJobs must be at least 1");
             return -1;
         }
         *pnjobs = (size_t)j;

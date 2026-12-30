@@ -70,13 +70,16 @@ JSValue dyn_ml_grid_search(JSContext* ctx, JSValueConst this_val,
 {
     dyn_matrix_t mx = { 0 };
     double *y = NULL, *scores = NULL;
+    dyn_ml_fold_t* fold_arr = NULL;
     JSValue folds = JS_UNDEFINED, scorer = JS_UNDEFINED, out = JS_EXCEPTION;
     JSValue results = JS_UNDEFINED, best = JS_UNDEFINED, keys = JS_UNDEFINED;
-    JSValueConst opts = argc > 4 ? argv[4] : JS_UNDEFINED;
-    size_t nfold = 0, nkey = 0, combo, k, f;
-    size_t *lens = NULL, *pos = NULL;
-    size_t njobs = 1, work = 0;
+    JSValue* grid_vals = NULL;
+    const char** key_names = NULL;
     JSValue onprogress = JS_UNDEFINED;
+    JSValueConst opts = argc > 4 ? argv[4] : JS_UNDEFINED;
+    size_t nfold = 0, nkey = 0, combo_base, k, f;
+    size_t* lens = NULL;
+    size_t njobs = 1, wave = 1, c_chunk = 1, work = 0, total_work;
     uint64_t seed = 12345;
     int64_t n_iter = 10;
     double bestScore = (double)NAN;
@@ -119,6 +122,8 @@ JSValue dyn_ml_grid_search(JSContext* ctx, JSValueConst this_val,
     }
     if (dyn_ml_folds(ctx, opts, mx.rows, &folds) || dyn_ml_len(ctx, folds, &nfold))
         goto done;
+    if (dyn_ml_folds_extract(ctx, folds, nfold, mx.rows, &fold_arr))
+        goto done;
 
     {
         JSPropertyEnum* tab;
@@ -152,34 +157,35 @@ JSValue dyn_ml_grid_search(JSContext* ctx, JSValueConst this_val,
         goto done;
     }
     lens = (size_t*)malloc(nkey * sizeof(size_t));
-    pos = (size_t*)malloc(nkey * sizeof(size_t));
-    scores = (double*)malloc((nfold ? nfold : 1) * sizeof(double));
-    if (!lens) {
+    grid_vals = (JSValue*)malloc(nkey * sizeof(JSValue));
+    key_names = (const char**)calloc(nkey, sizeof(const char*));
+    if (!lens || !grid_vals || !key_names) {
+        free(grid_vals);
+        grid_vals = NULL;
         JS_ThrowOutOfMemory(ctx);
         goto done;
     }
-    if (!pos) {
-        JS_ThrowOutOfMemory(ctx);
-        goto done;
-    }
-    if (!scores) {
-        JS_ThrowOutOfMemory(ctx);
-        goto done;
-    }
+    for (k = 0; k < nkey; k++)
+        grid_vals[k] = JS_UNDEFINED;
     for (k = 0; k < nkey; k++) {
         JSValue kn = JS_GetPropertyUint32(ctx, keys, (uint32_t)k);
         const char* kname = JS_IsException(kn) ? NULL : JS_ToCString(ctx, kn);
         JSValue vals = kname ? JS_GetPropertyStr(ctx, argv[3], kname) : JS_EXCEPTION;
-        JS_FreeCString(ctx, kname);
         JS_FreeValue(ctx, kn);
-        if (JS_IsException(vals))
+        if (!kname || JS_IsException(vals)) {
+            if (kname)
+                JS_FreeCString(ctx, kname);
+            JS_FreeValue(ctx, vals);
             goto done;
+        }
         if (!JS_IsArray(ctx, vals) || dyn_ml_len(ctx, vals, &lens[k])) {
+            JS_FreeCString(ctx, kname);
             JS_FreeValue(ctx, vals);
             JS_ThrowTypeError(ctx, "dyna:ml every grid value must be an array");
             goto done;
         }
-        JS_FreeValue(ctx, vals);
+        key_names[k] = kname;
+        grid_vals[k] = vals;
         if (lens[k] == 0) {
             JS_ThrowTypeError(ctx, "dyna:ml a grid parameter has no values");
             goto done;
@@ -190,189 +196,130 @@ JSValue dyn_ml_grid_search(JSContext* ctx, JSValueConst this_val,
             goto done;
         }
         total *= lens[k];
-        pos[k] = 0;
     }
     if (random && (size_t)n_iter < total)
         total = (size_t)n_iter;
 
+    wave = njobs > 64u ? 64u : njobs;
+    if (wave < 1u)
+        wave = 1u;
+    c_chunk = (wave > 1u && nfold > 0 && nfold < wave)
+        ? ((wave + nfold - 1u) / nfold)
+        : 1u;
+    if (c_chunk > 64u)
+        c_chunk = 64u;
+    scores = (double*)malloc(dyn_sat_mul(c_chunk, nfold ? nfold : 1u) * sizeof(double));
+    if (!scores) {
+        JS_ThrowOutOfMemory(ctx);
+        goto done;
+    }
+
     results = JS_NewArray(ctx);
     if (JS_IsException(results))
         goto done;
-    for (combo = 0; combo < total; combo++) {
-        JSValue params = JS_NewObject(ctx), rec, sarr;
-        double mean = 0.0;
-        size_t rest = combo;
-        if (JS_IsException(params))
+    total_work = (size_t)total * nfold;
+
+    for (combo_base = 0; combo_base < (size_t)total; combo_base += c_chunk) {
+        size_t nc = ((size_t)total - combo_base < c_chunk)
+            ? ((size_t)total - combo_base)
+            : c_chunk;
+        JSValue params_arr[64];
+        size_t c, n_built = 0, t_tot = nc * nfold, t_off;
+        dyn_ml_eval_task_t* tasks = NULL;
+        int chunk_ok = 0;
+
+        for (c = 0; c < nc; c++) {
+            size_t combo = combo_base + c;
+            size_t rest = combo;
+            JSValue params = JS_NewObject(ctx);
+            if (JS_IsException(params))
+                goto chunk_done;
+            for (k = 0; k < nkey; k++) {
+                JSValue one;
+                size_t pick;
+                if (random) {
+                    pick = (size_t)(dyn_splitmix64(&seed) % (uint64_t)lens[k]);
+                } else {
+                    pick = rest % lens[k];
+                    rest /= lens[k];
+                }
+                one = JS_GetPropertyUint32(ctx, grid_vals[k], (uint32_t)pick);
+                if (JS_IsException(one)
+                    || JS_DefinePropertyValueStr(ctx, params, key_names[k], one, JS_PROP_C_W_E) < 0) {
+                    JS_FreeValue(ctx, params);
+                    goto chunk_done;
+                }
+            }
+            params_arr[n_built++] = params;
+        }
+
+        if (t_tot > 0) {
+            dyn_ml_eval_task_t tasks_stk[128];
+            tasks = (t_tot <= 128u)
+                ? tasks_stk
+                : (dyn_ml_eval_task_t*)malloc(t_tot * sizeof(*tasks));
+            if (!tasks) {
+                JS_ThrowOutOfMemory(ctx);
+                goto chunk_done;
+            }
+            for (c = 0; c < nc; c++) {
+                for (f = 0; f < nfold; f++) {
+                    size_t ti = c * nfold + f;
+                    tasks[ti].fold_idx = f;
+                    tasks[ti].params = params_arr[c];
+                    tasks[ti].score_out = &scores[ti];
+                }
+            }
+            for (t_off = 0; t_off < t_tot; t_off += wave) {
+                size_t nb = (t_tot - t_off < wave) ? (t_tot - t_off) : wave;
+                if (dyn_ml_eval_batch(ctx, argv[0], 1, scorer, onprogress,
+                        &mx, y, fold_arr, tasks + t_off, nb, &work, total_work)) {
+                    if (tasks != tasks_stk)
+                        free(tasks);
+                    goto chunk_done;
+                }
+            }
+            if (tasks != tasks_stk)
+                free(tasks);
+        }
+
+        for (c = 0; c < nc; c++) {
+            size_t combo = combo_base + c;
+            const double* sc = scores + c * nfold;
+            double mean = 0.0;
+            JSValue rec, sarr;
+            for (f = 0; f < nfold; f++)
+                mean += sc[f];
+            mean /= (double)(nfold ? nfold : 1u);
+            rec = JS_NewObject(ctx);
+            sarr = dyn_ml_doubles_to_js(ctx, sc, nfold);
+            if (JS_IsException(rec) || JS_IsException(sarr)
+                || JS_DefinePropertyValueStr(ctx, rec, "params", JS_DupValue(ctx, params_arr[c]), JS_PROP_C_W_E) < 0) {
+                JS_FreeValue(ctx, sarr);
+                JS_FreeValue(ctx, rec);
+                goto chunk_done;
+            }
+            if (JS_DefinePropertyValueStr(ctx, rec, "scores", sarr, JS_PROP_C_W_E) < 0
+                || JS_DefinePropertyValueStr(ctx, rec, "mean", JS_NewFloat64(ctx, mean), JS_PROP_C_W_E) < 0) {
+                JS_FreeValue(ctx, rec);
+                goto chunk_done;
+            }
+            if (JS_DefinePropertyValueUint32(ctx, results, (uint32_t)combo, rec, JS_PROP_C_W_E) < 0)
+                goto chunk_done;
+            if (!isnan(mean) && !(mean <= bestScore)) {
+                bestScore = mean;
+                JS_FreeValue(ctx, best);
+                best = JS_DupValue(ctx, params_arr[c]);
+            }
+        }
+        chunk_ok = 1;
+    chunk_done:
+        for (c = 0; c < n_built; c++)
+            JS_FreeValue(ctx, params_arr[c]);
+        if (!chunk_ok)
             goto done;
-        for (k = 0; k < nkey; k++) {
-            JSValue kn = JS_GetPropertyUint32(ctx, keys, (uint32_t)k);
-            const char* kname = JS_ToCString(ctx, kn);
-            JSValue vals, one;
-            size_t pick;
-            JS_FreeValue(ctx, kn);
-            if (!kname) {
-                JS_FreeValue(ctx, params);
-                goto done;
-            }
-            if (random) {
-                pick = (size_t)(dyn_splitmix64(&seed) % (uint64_t)lens[k]);
-            } else {
-                pick = rest % lens[k];
-                rest /= lens[k];
-            }
-            vals = JS_GetPropertyStr(ctx, argv[3], kname);
-            one = JS_IsException(vals) ? JS_EXCEPTION
-                                       : JS_GetPropertyUint32(ctx, vals, (uint32_t)pick);
-            JS_FreeValue(ctx, vals);
-            if (JS_IsException(one) || JS_DefinePropertyValueStr(ctx, params, kname, one, JS_PROP_C_W_E) < 0) {
-                JS_FreeCString(ctx, kname);
-                JS_FreeValue(ctx, params);
-                goto done;
-            }
-            JS_FreeCString(ctx, kname);
-        }
-        for (f = 0; f < nfold; f++) {
-            JSValue fold = JS_GetPropertyUint32(ctx, folds, (uint32_t)f);
-            JSValue trv, tev;
-            uint32_t *tr = NULL, *te = NULL;
-            size_t ntr = 0, nte = 0;
-            int bad;
-            if (JS_IsException(fold)) {
-                JS_FreeValue(ctx, params);
-                goto done;
-            }
-            trv = JS_GetPropertyStr(ctx, fold, "train");
-            tev = JS_GetPropertyStr(ctx, fold, "test");
-            JS_FreeValue(ctx, fold);
-            bad = JS_IsException(trv) || JS_IsException(tev) || dyn_ml_read_idx(ctx, trv, &tr, &ntr, mx.rows) || dyn_ml_read_idx(ctx, tev, &te, &nte, mx.rows);
-            JS_FreeValue(ctx, trv);
-            JS_FreeValue(ctx, tev);
-            if (bad) {
-                free(tr);
-                free(te);
-                JS_FreeValue(ctx, params);
-                goto done;
-            }
-            {
-                JSValue m = JS_Call(ctx, argv[0], JS_UNDEFINED, 1,
-                    (JSValueConst*)&params);
-                JSValue fit, predict, Xtr, ytr, Xte, yte, pred, r;
-                JSValueConst a2[2];
-                int ok = 0;
-                if (JS_IsException(m)) {
-                    free(tr);
-                    free(te);
-                    JS_FreeValue(ctx, params);
-                    goto done;
-                }
-                if (!JS_IsObject(m)) {
-                    JS_FreeValue(ctx, m);
-                    JS_ThrowTypeError(ctx,
-                        "dyna:ml estimator must be a factory returning a model, "
-                        "e.g. () => new LogisticRegression()");
-                    free(tr);
-                    free(te);
-                    JS_FreeValue(ctx, params);
-                    goto done;
-                }
-                Xtr = dyn_ml_rows_subset(ctx, &mx, tr, ntr);
-                ytr = dyn_ml_vec_subset(ctx, y, tr, ntr);
-                Xte = dyn_ml_rows_subset(ctx, &mx, te, nte);
-                yte = dyn_ml_vec_subset(ctx, y, te, nte);
-                if (JS_IsException(Xtr) || JS_IsException(ytr) || JS_IsException(Xte) || JS_IsException(yte)) {
-                    JS_FreeValue(ctx, m);
-                    JS_FreeValue(ctx, Xtr);
-                    JS_FreeValue(ctx, ytr);
-                    JS_FreeValue(ctx, Xte);
-                    JS_FreeValue(ctx, yte);
-                    free(tr);
-                    free(te);
-                    JS_FreeValue(ctx, params);
-                    goto done;
-                }
-                fit = JS_GetPropertyStr(ctx, m, "fit");
-                predict = JS_GetPropertyStr(ctx, m, "predict");
-                if (JS_IsException(fit) || JS_IsException(predict) || !JS_IsFunction(ctx, fit) || !JS_IsFunction(ctx, predict)) {
-                    JS_FreeValue(ctx, fit);
-                    JS_FreeValue(ctx, predict);
-                    JS_FreeValue(ctx, m);
-                    JS_FreeValue(ctx, Xtr);
-                    JS_FreeValue(ctx, ytr);
-                    JS_FreeValue(ctx, Xte);
-                    JS_FreeValue(ctx, yte);
-                    JS_ThrowTypeError(ctx, "dyna:ml the estimator needs fit() and predict()");
-                    free(tr);
-                    free(te);
-                    JS_FreeValue(ctx, params);
-                    goto done;
-                }
-                a2[0] = Xtr;
-                a2[1] = ytr;
-                r = JS_Call(ctx, fit, m, 2, a2);
-                pred = JS_IsException(r) ? JS_EXCEPTION
-                                         : JS_Call(ctx, predict, m, 1, (JSValueConst*)&Xte);
-                JS_FreeValue(ctx, r);
-                if (!JS_IsException(pred) && !dyn_ml_apply_scorer(ctx, scorer, yte, pred, &scores[f]))
-                    ok = 1;
-                JS_FreeValue(ctx, pred);
-                JS_FreeValue(ctx, fit);
-                JS_FreeValue(ctx, predict);
-                JS_FreeValue(ctx, Xtr);
-                JS_FreeValue(ctx, ytr);
-                JS_FreeValue(ctx, Xte);
-                JS_FreeValue(ctx, yte);
-                if (!JS_IsException(pred)) {
-                    JSValue close = JS_GetPropertyStr(ctx, m, "close");
-                    if (JS_IsException(close))
-                        ok = 0;
-                    else if (JS_IsFunction(ctx, close)) {
-                        JSValue cr = JS_Call(ctx, close, m, 0, NULL);
-                        if (JS_IsException(cr))
-                            ok = 0;
-                        JS_FreeValue(ctx, cr);
-                    }
-                    JS_FreeValue(ctx, close);
-                }
-                JS_FreeValue(ctx, m);
-                free(tr);
-                free(te);
-                if (!ok) {
-                    JS_FreeValue(ctx, params);
-                    goto done;
-                }
-                if (dyn_ml_progress(ctx, onprogress, ++work,
-                        (size_t)total * nfold)) {
-                    JS_FreeValue(ctx, params);
-                    goto done;
-                }
-            }
-            mean += scores[f];
-        }
-        mean /= (double)(nfold ? nfold : 1);
-        rec = JS_NewObject(ctx);
-        sarr = dyn_ml_doubles_to_js(ctx, scores, nfold);
-        if (JS_IsException(rec) || JS_IsException(sarr) || JS_DefinePropertyValueStr(ctx, rec, "params", JS_DupValue(ctx, params), JS_PROP_C_W_E) < 0) {
-            JS_FreeValue(ctx, sarr);
-            JS_FreeValue(ctx, rec);
-            JS_FreeValue(ctx, params);
-            goto done;
-        }
-        if (JS_DefinePropertyValueStr(ctx, rec, "scores", sarr, JS_PROP_C_W_E) < 0 || JS_DefinePropertyValueStr(ctx, rec, "mean", JS_NewFloat64(ctx, mean), JS_PROP_C_W_E) < 0) {
-            JS_FreeValue(ctx, rec);
-            JS_FreeValue(ctx, params);
-            goto done;
-        }
-        if (JS_DefinePropertyValueUint32(ctx, results, (uint32_t)combo, rec, JS_PROP_C_W_E) < 0) {
-            JS_FreeValue(ctx, params);
-            goto done;
-        }
-        if (!isnan(mean) && !(mean <= bestScore)) {
-            bestScore = mean;
-            JS_FreeValue(ctx, best);
-            best = JS_DupValue(ctx, params);
-        }
-        JS_FreeValue(ctx, params);
     }
+
     out = JS_NewObject(ctx);
     if (JS_IsException(out))
         goto done;
@@ -389,11 +336,22 @@ JSValue dyn_ml_grid_search(JSContext* ctx, JSValueConst this_val,
         out = JS_EXCEPTION;
     }
 done:
+    if (grid_vals) {
+        for (k = 0; k < nkey; k++)
+            JS_FreeValue(ctx, grid_vals[k]);
+        free(grid_vals);
+    }
+    if (key_names) {
+        for (k = 0; k < nkey; k++)
+            if (key_names[k])
+                JS_FreeCString(ctx, key_names[k]);
+        free(key_names);
+    }
+    dyn_ml_folds_free(fold_arr, nfold);
     dyn_matrix_free(&mx);
     free(y);
     free(scores);
     free(lens);
-    free(pos);
     JS_FreeValue(ctx, folds);
     JS_FreeValue(ctx, scorer);
     JS_FreeValue(ctx, results);

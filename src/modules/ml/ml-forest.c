@@ -1,6 +1,8 @@
 #include "ml-internal.h"
 #include "core/dyn-sat.h"
 
+#include <stdatomic.h>
+
 #if defined(CONFIG_NATIVE_MODULES) && defined(CONFIG_NATIVE_MODULE_ML)
 
 static const char* const ml_tree_keys[] = { "nEstimators", "maxDepth",
@@ -123,6 +125,232 @@ JSValue dyn_forest_new(JSContext* ctx, JSValueConst new_target,
     return dyn_res_wrap(ctx, new_target, class_id, m, dyn_forest_dispose);
 }
 
+static size_t forest_find_class(const double* classes, size_t n_classes, double yv)
+{
+    size_t lo = 0, hi = n_classes;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2u;
+        if (classes[mid] < yv)
+            lo = mid + 1u;
+        else
+            hi = mid;
+    }
+    return lo < n_classes ? lo : 0u;
+}
+
+/* Parallel feature-major transpose + per-feature pre-sort for exact tree models */
+typedef struct {
+    const double* X;
+    double* Xt;
+    uint32_t* col_sorted;
+    size_t rows, cols;
+} exact_prep_par_t;
+
+static void exact_prep_worker(void* arg, unsigned worker, unsigned nworkers,
+    mlk_par_ctx_t* bar)
+{
+    const exact_prep_par_t* p = (const exact_prep_par_t*)arg;
+    size_t rows = p->rows, cols = p->cols;
+    dyn_tree_kv_t* kv = p->col_sorted ? (dyn_tree_kv_t*)malloc(rows * sizeof(*kv)) : NULL;
+    dyn_tree_kv_t* tmp = (p->col_sorted && rows >= 256u)
+        ? (dyn_tree_kv_t*)malloc(rows * sizeof(*tmp))
+        : NULL;
+    size_t f, i;
+
+    (void)bar;
+    for (f = (size_t)worker; f < cols; f += (size_t)nworkers) {
+        double* xcol = p->Xt + f * rows;
+        for (i = 0; i < rows; i++)
+            xcol[i] = p->X[i * cols + f];
+        if (p->col_sorted && kv) {
+            uint32_t* dst = p->col_sorted + f * rows;
+            for (i = 0; i < rows; i++) {
+                kv[i].key = xcol[i];
+                kv[i].row = (uint32_t)i;
+                kv[i].pad = 0u;
+            }
+            if (rows >= 256u && tmp && dyn_ml_kv_radix_buf(kv, rows, tmp) == 0) {
+                /* sorted */
+            } else {
+                size_t lim = 0, t;
+                for (t = rows; t > 1u; t >>= 1)
+                    lim++;
+                dyn_ml_kv_sort_r(kv, rows, 0u, 2u * lim + 1u);
+            }
+            for (i = 0; i < rows; i++)
+                dst[i] = kv[i].row;
+        }
+    }
+    free(kv);
+    free(tmp);
+}
+
+/* Parallel boosting prediction update */
+typedef struct {
+    const dyn_tree_t* tr;
+    const double* X;
+    double* pred;
+    size_t rows, cols, n_out, k;
+    double lr;
+    int missing;
+} boost_pred_upd_t;
+
+static void boost_pred_upd_worker(void* arg, unsigned worker, unsigned nworkers,
+    mlk_par_ctx_t* bar)
+{
+    const boost_pred_upd_t* p = (const boost_pred_upd_t*)arg;
+    size_t i0 = (p->rows * (size_t)worker) / (size_t)nworkers;
+    size_t i1 = (p->rows * (size_t)(worker + 1u)) / (size_t)nworkers;
+    const dyn_tree_t* tr = p->tr;
+    const double* X = p->X;
+    double* pred = p->pred;
+    size_t cols = p->cols, n_out = p->n_out, k = p->k, i;
+    double lr = p->lr;
+
+    (void)bar;
+    if (p->missing) {
+        if (n_out == 1u) {
+            for (i = i0; i < i1; i++)
+                pred[i] += lr * dyn_tree_predict_row_missing(tr, X + i * cols);
+        } else {
+            for (i = i0; i < i1; i++)
+                pred[i * n_out + k] += lr * dyn_tree_predict_row_missing(tr, X + i * cols);
+        }
+    } else {
+        if (n_out == 1u) {
+            for (i = i0; i < i1; i++)
+                pred[i] += lr * dyn_tree_predict_row(tr, X + i * cols);
+        } else {
+            for (i = i0; i < i1; i++)
+                pred[i * n_out + k] += lr * dyn_tree_predict_row(tr, X + i * cols);
+        }
+    }
+}
+
+/* Parallel RandomForest training context (worker-safe: zero QuickJS calls!) */
+typedef struct {
+    dyn_tree_t* trees;
+    const double* X;
+    const double* Xt;
+    const uint32_t* col_sorted;
+    const double* y;
+    const double* w;
+    const double* classes;
+    const uint8_t* cls_of;
+    const dyn_hist_t* hist;
+    const uint64_t* tree_seeds;
+    dyn_tree_opts_t opt;
+    size_t rows, cols, n_classes, n_trees, hstride;
+    _Atomic int cancel_flag;
+    // 0 ok, 1 nomem, 2 intr
+    int err_part[64];
+} rf_par_t;
+
+static int rf_par_poll_worker0(void* ud)
+{
+    rf_par_t* p = (rf_par_t*)ud;
+    if (atomic_load_explicit(&p->cancel_flag, memory_order_relaxed))
+        return 1;
+    if (dyn_fiber_cancel_state() > 0) {
+        atomic_store_explicit(&p->cancel_flag, 1, memory_order_relaxed);
+        return 1;
+    }
+    return 0;
+}
+
+static int rf_par_poll_helper(void* ud)
+{
+    const rf_par_t* p = (const rf_par_t*)ud;
+    return atomic_load_explicit(&p->cancel_flag, memory_order_relaxed) != 0;
+}
+
+static void rf_train_worker(void* arg, unsigned worker, unsigned nworkers,
+    mlk_par_ctx_t* bar)
+{
+    rf_par_t* p = (rf_par_t*)arg;
+    size_t rows = p->rows, cols = p->cols, n_classes = p->n_classes;
+    uint32_t* idx = (uint32_t*)malloc(rows * sizeof(uint32_t));
+    uint32_t* scratch = (uint32_t*)malloc(rows * sizeof(uint32_t));
+    uint32_t* best_order = (uint32_t*)malloc(rows * sizeof(uint32_t));
+    uint32_t* feat = (uint32_t*)malloc(cols * sizeof(uint32_t));
+    double* cnt_l = (double*)malloc(n_classes * sizeof(double));
+    double* cnt_r = (double*)malloc(n_classes * sizeof(double));
+    double* cnt_tot = (double*)malloc(n_classes * sizeof(double));
+    dyn_tree_kv_t* kv = p->hist ? NULL : (dyn_tree_kv_t*)malloc(rows * sizeof(*kv));
+    dyn_tree_kv_t* kv_tmp = (p->hist || rows < 256u) ? NULL : (dyn_tree_kv_t*)malloc(rows * sizeof(*kv_tmp));
+    uint32_t* row_mult = (p->hist || !p->col_sorted) ? NULL : (uint32_t*)calloc(rows, sizeof(uint32_t));
+    double* hbuf = p->hist ? (double*)calloc(dyn_sat_mul(p->hist->max_bins + 1u, p->hstride), sizeof(double)) : NULL;
+    uint32_t* hnext = p->hist ? (uint32_t*)malloc((p->hist->max_bins + 2u) * sizeof(uint32_t)) : NULL;
+    dyn_tree_work_t wk;
+    uint64_t M = dyn_fastmod_M((uint64_t)rows);
+    size_t ti, i;
+
+    (void)bar;
+    p->err_part[worker] = 0;
+    if (!idx || !scratch || !best_order || !feat || !cnt_l || !cnt_r || !cnt_tot
+        || (!p->hist && !kv) || (p->hist && (!hbuf || !hnext))) {
+        p->err_part[worker] = 1;
+        goto cleanup;
+    }
+
+    memset(&wk, 0, sizeof(wk));
+    wk.scratch = scratch;
+    wk.feat = feat;
+    wk.cnt_l = cnt_l;
+    wk.cnt_r = cnt_r;
+    wk.cnt_tot = cnt_tot;
+    wk.kv = kv;
+    wk.kv_tmp = kv_tmp;
+    wk.best_order = best_order;
+    wk.row_mult = row_mult;
+    wk.hist = p->hist;
+    wk.hbuf = hbuf;
+    wk.hnext = hnext;
+    wk.hstride = p->hstride;
+    wk.w = p->w;
+    wk.cls_of = p->cls_of;
+    wk.Xt = p->Xt;
+    wk.col_sorted = p->col_sorted;
+    wk.no_par = 1;
+    wk.unique_rows = 0;
+
+    for (ti = (size_t)worker; ti < p->n_trees; ti += (size_t)nworkers) {
+        uint64_t trng = p->tree_seeds[ti];
+        int intr = 0;
+        if (atomic_load_explicit(&p->cancel_flag, memory_order_relaxed)) {
+            p->err_part[worker] = 2;
+            break;
+        }
+        for (i = 0; i < rows; i++) {
+            uint64_t draw = dyn_splitmix64(&trng);
+            idx[i] = (uint32_t)(rows == 1u ? 0u : dyn_fastmod(draw, M, (uint64_t)rows));
+        }
+        if (dyn_tree_fit(&p->trees[ti], p->X, p->y, rows, cols,
+                p->classes, n_classes, &p->opt, &trng, idx, rows, &wk,
+                worker == 0u ? rf_par_poll_worker0 : rf_par_poll_helper,
+                p, &intr)
+            != 0) {
+            p->err_part[worker] = intr ? 2 : 1;
+            atomic_store_explicit(&p->cancel_flag, 1, memory_order_relaxed);
+            break;
+        }
+    }
+
+cleanup:
+    free(idx);
+    free(scratch);
+    free(best_order);
+    free(feat);
+    free(cnt_l);
+    free(cnt_r);
+    free(cnt_tot);
+    free(kv);
+    free(kv_tmp);
+    free(row_mult);
+    free(hbuf);
+    free(hnext);
+}
+
 static int dyn_forest_learn(JSContext* ctx, dyn_forest_t* m, const double* X,
     const double* y, size_t rows, size_t cols,
     const double* w)
@@ -130,15 +358,19 @@ static int dyn_forest_learn(JSContext* ctx, dyn_forest_t* m, const double* X,
     dyn_tree_t* trees = NULL;
     uint32_t *idx = NULL, *scratch = NULL, *feat = NULL, *train = NULL;
     uint8_t* isval = NULL;
-    dyn_tree_kv_t* kv = NULL;
-    uint32_t* best_order = NULL;
+    dyn_tree_kv_t *kv = NULL, *kv_tmp = NULL;
+    uint32_t *best_order = NULL, *col_sorted = NULL, *row_mult = NULL;
+    double *Xt = NULL, *h_stack = NULL;
+    uint32_t* ps_buf = NULL;
+    uint8_t* ps_side = NULL;
+    size_t h_stack_cap = 0;
     double *cnt_l = NULL, *cnt_r = NULL, *cnt_tot = NULL, *classes = NULL;
     double *resid = NULL, *pred = NULL, *hess = NULL, *raw_base = NULL;
     double *lnum = NULL, *lden = NULL, *hbuf = NULL, *binvals = NULL;
     size_t lnum_cap = 0;
     uint32_t* hnext = NULL;
     uint8_t* cls_of = NULL;
-    size_t n_classes = 1, i, ti, use_n, n_out = 1, n_alloc, rounds, n_keep;
+    size_t n_classes = 1, i, use_n, n_out = 1, n_alloc, rounds, n_keep;
     uint64_t rng = m->seed;
     dyn_tree_opts_t opt = m->opt;
     dyn_hist_t hist = { 0 };
@@ -181,26 +413,11 @@ static int dyn_forest_learn(JSContext* ctx, dyn_forest_t* m, const double* X,
     }
     n_keep = n_alloc;
     trees = (dyn_tree_t*)calloc(n_alloc ? n_alloc : 1, sizeof(*trees));
-    idx = (uint32_t*)malloc(rows * sizeof(uint32_t));
-    scratch = (uint32_t*)malloc(rows * sizeof(uint32_t));
-    kv = (dyn_tree_kv_t*)malloc(rows * sizeof(dyn_tree_kv_t));
-    best_order = (uint32_t*)malloc(rows * sizeof(uint32_t));
-    feat = (uint32_t*)malloc(cols * sizeof(uint32_t));
-    cnt_l = (double*)malloc(n_classes * sizeof(double));
-    cnt_r = (double*)malloc(n_classes * sizeof(double));
-    cnt_tot = (double*)malloc(n_classes * sizeof(double));
     if (opt.classifier && classes) {
-        cls_of = (uint8_t*)malloc(rows ? rows : 1);
+        cls_of = (uint8_t*)malloc(rows ? rows : 1u);
         if (cls_of) {
-            for (i = 0; i < rows; i++) {
-                size_t kk;
-                cls_of[i] = 0;
-                for (kk = 0; kk < n_classes; kk++)
-                    if (classes[kk] == y[i]) {
-                        cls_of[i] = (uint8_t)kk;
-                        break;
-                    }
-            }
+            for (i = 0; i < rows; i++)
+                cls_of[i] = (uint8_t)forest_find_class(classes, n_classes, y[i]);
         }
     }
     if (m->boosting || opt.newton) {
@@ -218,27 +435,27 @@ static int dyn_forest_learn(JSContext* ctx, dyn_forest_t* m, const double* X,
         isval = (uint8_t*)calloc(rows, sizeof(uint8_t));
         train = (uint32_t*)malloc(rows * sizeof(uint32_t));
     }
-    if (!trees || !idx || !scratch || !kv || !best_order || !feat || !cnt_l || !cnt_r || !cnt_tot || (opt.classifier && classes && !cls_of) || (opt.newton && (!isval || !train)) || ((m->boosting || opt.newton) && (!resid || !pred || !raw_base)) || ((m->boosting || opt.newton) && (m->classifier || opt.newton) && !hess)) {
+    if (!trees || (opt.classifier && classes && !cls_of)
+        || (opt.newton && (!isval || !train))
+        || ((m->boosting || opt.newton) && (!resid || !pred || !raw_base))
+        || ((m->boosting || opt.newton) && (m->classifier || opt.newton) && !hess)) {
         JS_ThrowOutOfMemory(ctx);
         goto done;
     }
-    memset(&work, 0, sizeof(work));
-    work.w = opt.newton ? NULL : w;
-    work.cls_of = cls_of;
-    work.scratch = scratch;
-    work.feat = feat;
-    work.cnt_l = cnt_l;
-    work.cnt_r = cnt_r;
-    work.cnt_tot = cnt_tot;
-    work.kv = kv;
-    work.best_order = best_order;
-    if (!opt.max_bins)
-        work.tiefree = (uint8_t*)calloc(cols, 1);
+
+    if (opt.max_features == 0 && m->n_rounds > 1 && !m->boosting) {
+        double r = m->classifier ? sqrt((double)cols) : (double)cols / 3.0;
+        size_t v = (size_t)(r + 0.5);
+        opt.max_features = v ? v : 1;
+    }
+
+    /* Build shared histogram once (and immediately free temporary kv/binvals!) */
     if (opt.max_bins) {
         size_t payload = (opt.classifier && n_classes > 2) ? n_classes : 2;
-        size_t stride = 1 + payload + ((w && !opt.newton) ? 1 : 0);
+        size_t stride = 1u + payload + ((w && !opt.newton) ? 1u : 0u);
+        kv = (dyn_tree_kv_t*)malloc(rows * sizeof(*kv));
         binvals = (double*)malloc(rows * sizeof(double));
-        if (!binvals) {
+        if (!kv || !binvals) {
             JS_ThrowOutOfMemory(ctx);
             goto done;
         }
@@ -247,23 +464,172 @@ static int dyn_forest_learn(JSContext* ctx, dyn_forest_t* m, const double* X,
             JS_ThrowOutOfMemory(ctx);
             goto done;
         }
+        free(kv);
+        kv = NULL;
+        free(binvals);
+        binvals = NULL;
         have_hist = 1;
-        hbuf = (double*)calloc(dyn_sat_mul(hist.max_bins + 1, stride), sizeof(double));
-        hnext = (uint32_t*)malloc((hist.max_bins + 2) * sizeof(uint32_t));
-        if (!hbuf || !hnext) {
+        work.hist = &hist;
+        work.hstride = stride;
+    } else if (rows >= 64u) {
+        /* Exact mode: build shared transposed Xt and pre-sorted col_sorted once in parallel */
+        size_t xt_bytes = dyn_sat_mul3(cols, rows, sizeof(double));
+        size_t cs_bytes = dyn_sat_mul3(cols, rows, sizeof(uint32_t));
+        if (xt_bytes + cs_bytes <= ((size_t)64u << 20)) {
+            Xt = (double*)malloc(xt_bytes);
+            col_sorted = (uint32_t*)malloc(cs_bytes);
+            if (Xt) {
+                exact_prep_par_t ep;
+                unsigned nw = (cols >= 4u && rows * cols >= 16384u)
+                    ? mlk_par_plan(cols, 2u, 16u)
+                    : 1u;
+                ep.X = X;
+                ep.Xt = Xt;
+                ep.col_sorted = col_sorted;
+                ep.rows = rows;
+                ep.cols = cols;
+                mlk_par_run(nw, exact_prep_worker, &ep);
+            } else {
+                free(col_sorted);
+                col_sorted = NULL;
+            }
+        }
+    }
+
+    /* Fast path: Parallel RandomForest training (deterministic per-tree seeds) */
+    if (!m->boosting && !opt.newton && rounds > 1u) {
+        uint64_t* tree_seeds = (uint64_t*)malloc(rounds * sizeof(uint64_t));
+        unsigned nw = mlk_par_plan(rounds, 1u, 16u);
+        if (!tree_seeds) {
             JS_ThrowOutOfMemory(ctx);
             goto done;
         }
-        work.hist = &hist;
-        work.hbuf = hbuf;
-        work.hnext = hnext;
-        work.hstride = stride;
+        for (i = 0; i < rounds; i++)
+            tree_seeds[i] = dyn_splitmix64(&rng);
+        /* Cap worker count so per-worker scratch stays compact on huge row counts */
+        {
+            size_t per_w = rows * (have_hist ? 12u : 48u);
+            while (nw > 1u && (size_t)nw * per_w > ((size_t)32u << 20))
+                nw /= 2u;
+        }
+        if (nw > 16u)
+            nw = 16u;
+        {
+            rf_par_t rp;
+            unsigned tw, nw_used;
+            int any_nomem = 0, any_intr = 0;
+            memset(&rp, 0, sizeof(rp));
+            rp.trees = trees;
+            rp.X = X;
+            rp.Xt = Xt;
+            rp.col_sorted = col_sorted;
+            rp.y = y;
+            rp.w = w;
+            rp.classes = classes;
+            rp.cls_of = cls_of;
+            rp.hist = have_hist ? &hist : NULL;
+            rp.tree_seeds = tree_seeds;
+            rp.opt = opt;
+            rp.rows = rows;
+            rp.cols = cols;
+            rp.n_classes = n_classes;
+            rp.n_trees = rounds;
+            rp.hstride = work.hstride;
+            atomic_init(&rp.cancel_flag, 0);
+
+            nw_used = mlk_par_run(nw, rf_train_worker, &rp);
+            free(tree_seeds);
+            for (tw = 0u; tw < nw_used; tw++) {
+                if (rp.err_part[tw] == 1)
+                    any_nomem = 1;
+                else if (rp.err_part[tw] == 2)
+                    any_intr = 1;
+            }
+            if (any_intr) {
+                if (!JS_CheckInterrupt(ctx))
+                    JS_ThrowInternalError(ctx, "interrupted");
+                goto done;
+            }
+            if (any_nomem) {
+                JS_ThrowOutOfMemory(ctx);
+                goto done;
+            }
+        }
+        goto commit_model;
     }
-    if (opt.max_features == 0 && m->n_rounds > 1 && !m->boosting) {
-        double r = m->classifier ? sqrt((double)cols) : (double)cols / 3.0;
-        size_t v = (size_t)(r + 0.5);
-        opt.max_features = v ? v : 1;
+
+    /* Sequential-tree path (DecisionTree, GBDT, XGB) — parallelized inside each tree & step */
+    idx = (uint32_t*)malloc(rows * sizeof(uint32_t));
+    scratch = (uint32_t*)malloc(rows * sizeof(uint32_t));
+    best_order = (uint32_t*)malloc(rows * sizeof(uint32_t));
+    feat = (uint32_t*)malloc(cols * sizeof(uint32_t));
+    cnt_l = (double*)malloc(n_classes * sizeof(double));
+    cnt_r = (double*)malloc(n_classes * sizeof(double));
+    cnt_tot = (double*)malloc(n_classes * sizeof(double));
+    if (!have_hist) {
+        kv = (dyn_tree_kv_t*)malloc(rows * sizeof(*kv));
+        if (rows >= 256u)
+            kv_tmp = (dyn_tree_kv_t*)malloc(rows * sizeof(*kv_tmp));
+        if (col_sorted)
+            row_mult = (uint32_t*)calloc(rows, sizeof(uint32_t));
+    } else {
+        hbuf = (double*)calloc(dyn_sat_mul(hist.max_bins + 1u, work.hstride), sizeof(double));
+        hnext = (uint32_t*)malloc((hist.max_bins + 2u) * sizeof(uint32_t));
     }
+    if (!idx || !scratch || !best_order || !feat || !cnt_l || !cnt_r || !cnt_tot
+        || (!have_hist && !kv) || (have_hist && (!hbuf || !hnext))) {
+        JS_ThrowOutOfMemory(ctx);
+        goto done;
+    }
+
+    work.w = opt.newton ? NULL : w;
+    work.cls_of = cls_of;
+    work.scratch = scratch;
+    work.feat = feat;
+    work.cnt_l = cnt_l;
+    work.cnt_r = cnt_r;
+    work.cnt_tot = cnt_tot;
+    work.kv = kv;
+    work.kv_tmp = kv_tmp;
+    work.best_order = best_order;
+    work.row_mult = row_mult;
+    work.hbuf = hbuf;
+    work.hnext = hnext;
+    work.Xt = Xt;
+    work.col_sorted = col_sorted;
+    work.no_par = 0;
+    work.unique_rows = 1;
+
+    if (m->boosting) {
+        if (have_hist && rows >= 32u) {
+            size_t dlim = opt.max_depth ? opt.max_depth : 24u;
+            size_t levels = (dlim + 1u < 24u) ? (dlim + 1u) : 24u;
+            size_t fstride = (hist.max_bins + 1u) * work.hstride;
+            size_t tot_elems = dyn_sat_mul3(levels, cols, fstride);
+            size_t tot_bytes = dyn_sat_mul(tot_elems, sizeof(double));
+            if (levels >= 2u && tot_bytes <= ((size_t)16u << 20)) {
+                h_stack = (double*)malloc(tot_bytes);
+                if (h_stack)
+                    h_stack_cap = tot_elems;
+            }
+        } else if (!have_hist && col_sorted && Xt && rows >= 64u) {
+            size_t ps_bytes = dyn_sat_mul3(cols, rows, sizeof(uint32_t));
+            if (ps_bytes <= ((size_t)32u << 20)) {
+                ps_buf = (uint32_t*)malloc(ps_bytes);
+                ps_side = (uint8_t*)malloc(rows);
+                if (!ps_buf || !ps_side) {
+                    free(ps_buf);
+                    free(ps_side);
+                    ps_buf = NULL;
+                    ps_side = NULL;
+                }
+            }
+        }
+    }
+    work.h_stack = h_stack;
+    work.h_stack_cap = h_stack_cap;
+    work.ps_buf = ps_buf;
+    work.ps_side = ps_side;
 
     if (opt.newton) {
         dyn_tree_opts_t topt = opt;
@@ -338,8 +704,20 @@ static int dyn_forest_learn(JSContext* ctx, dyn_forest_t* m, const double* X,
                 if (dyn_tree_fit_one(ctx, tr, X, resid, rows, cols, NULL, 1,
                         &topt, &rng, idx, use_n, &work))
                     goto done;
-                for (i = 0; i < rows; i++)
-                    pred[i * n_out + k] += m->lr * dyn_tree_predict_row_missing(tr, X + i * cols);
+                {
+                    boost_pred_upd_t up;
+                    unsigned nw = (rows >= 4096u) ? mlk_par_plan(rows, 2048u, 0u) : 1u;
+                    up.tr = tr;
+                    up.X = X;
+                    up.pred = pred;
+                    up.rows = rows;
+                    up.cols = cols;
+                    up.n_out = n_out;
+                    up.k = k;
+                    up.lr = m->lr;
+                    up.missing = 1;
+                    mlk_par_run(nw, boost_pred_upd_worker, &up);
+                }
             }
             if (nval) {
                 double loss = dyn_xgb_val_loss(m->classifier, n_out, pred, y,
@@ -387,23 +765,29 @@ static int dyn_forest_learn(JSContext* ctx, dyn_forest_t* m, const double* X,
                     for (i = 0; i < rows; i++)
                         resid[i] = y[i] - pred[i];
                 } else if (n_out == 1) {
+                    double cls1 = classes[1];
                     for (i = 0; i < rows; i++) {
                         double p = 1.0 / (1.0 + exp(-pred[i]));
-                        resid[i] = ((y[i] == classes[1]) ? 1.0 : 0.0) - p;
+                        resid[i] = ((y[i] == cls1) ? 1.0 : 0.0) - p;
                         hess[i] = p * (1.0 - p);
                     }
                 } else {
+                    double clsk = classes[k];
                     for (i = 0; i < rows; i++) {
                         const double* f = pred + i * n_out;
-                        double mx = f[0], s = 0.0, p;
+                        double mx = f[0], s = 0.0, ek = 0.0, p;
                         size_t j;
-                        for (j = 1; j < n_out; j++)
+                        for (j = 1u; j < n_out; j++)
                             if (f[j] > mx)
                                 mx = f[j];
-                        for (j = 0; j < n_out; j++)
-                            s += exp(f[j] - mx);
-                        p = exp(f[k] - mx) / s;
-                        resid[i] = ((y[i] == classes[k]) ? 1.0 : 0.0) - p;
+                        for (j = 0; j < n_out; j++) {
+                            double e = exp(f[j] - mx);
+                            if (j == k)
+                                ek = e;
+                            s += e;
+                        }
+                        p = ek / s;
+                        resid[i] = ((y[i] == clsk) ? 1.0 : 0.0) - p;
                         hess[i] = fabs(resid[i]) * (1.0 - fabs(resid[i]));
                     }
                     scale = (double)(n_out - 1) / (double)n_out;
@@ -436,28 +820,32 @@ static int dyn_forest_learn(JSContext* ctx, dyn_forest_t* m, const double* X,
                     dyn_boost_leaf_newton(tr, X, cols, resid, hess, w, idx,
                         use_n, scale, lnum, lden);
                 }
-                for (i = 0; i < rows; i++)
-                    pred[i * n_out + k] += m->lr * dyn_tree_predict_row(tr, X + i * cols);
+                {
+                    boost_pred_upd_t up;
+                    unsigned nw = (rows >= 4096u) ? mlk_par_plan(rows, 2048u, 0u) : 1u;
+                    up.tr = tr;
+                    up.X = X;
+                    up.pred = pred;
+                    up.rows = rows;
+                    up.cols = cols;
+                    up.n_out = n_out;
+                    up.k = k;
+                    up.lr = m->lr;
+                    up.missing = 0;
+                    mlk_par_run(nw, boost_pred_upd_worker, &up);
+                }
             }
         }
     } else {
-        for (ti = 0; ti < rounds; ti++) {
-            if (rounds == 1) {
-                for (i = 0; i < rows; i++)
-                    idx[i] = (uint32_t)i;
-            } else {
-                uint64_t M = dyn_fastmod_M((uint64_t)rows);
-                for (i = 0; i < rows; i++) {
-                    uint64_t draw = dyn_splitmix64(&rng);
-                    idx[i] = (uint32_t)(rows == 1 ? 0
-                                                  : dyn_fastmod(draw, M, (uint64_t)rows));
-                }
-            }
-            if (dyn_tree_fit_one(ctx, &trees[ti], X, y, rows, cols, classes,
-                    n_classes, &opt, &rng, idx, rows, &work))
-                goto done;
-        }
+        /* Single DecisionTree (rounds == 1) */
+        for (i = 0; i < rows; i++)
+            idx[i] = (uint32_t)i;
+        if (dyn_tree_fit_one(ctx, &trees[0], X, y, rows, cols, classes,
+                n_classes, &opt, &rng, idx, rows, &work))
+            goto done;
     }
+
+commit_model:
     if (m->trees) {
         for (i = 0; i < m->n_trees; i++)
             dyn_tree_free(&m->trees[i]);
@@ -492,6 +880,7 @@ done:
     free(idx);
     free(scratch);
     free(kv);
+    free(kv_tmp);
     free(best_order);
     free(feat);
     free(cnt_l);
@@ -509,7 +898,12 @@ done:
     free(isval);
     free(train);
     free(cls_of);
-    free(work.tiefree);
+    free(Xt);
+    free(col_sorted);
+    free(row_mult);
+    free(h_stack);
+    free(ps_buf);
+    free(ps_side);
     if (have_hist)
         dyn_hist_free(&hist);
     return rc;
@@ -557,19 +951,175 @@ JSValue dyn_forest_fit(JSContext* ctx, JSValueConst this_val, int argc,
     return JS_DupValue(ctx, this_val);
 }
 
-static double dyn_forest_raw_score(const dyn_forest_t* m, const double* x,
+static inline double dyn_forest_raw_score(const dyn_forest_t* m, const double* x,
     size_t k)
 {
     double acc = m->raw_base[k];
     size_t r, rounds = m->n_out ? m->n_trees / m->n_out : 0;
+    double lr = m->lr;
+    size_t n_out = m->n_out;
     if (m->opt.newton) {
         for (r = 0; r < rounds; r++)
-            acc += m->lr * dyn_tree_predict_row_missing(&m->trees[r * m->n_out + k], x);
+            acc += lr * dyn_tree_predict_row_missing(&m->trees[r * n_out + k], x);
         return acc;
     }
     for (r = 0; r < rounds; r++)
-        acc += m->lr * dyn_tree_predict_row(&m->trees[r * m->n_out + k], x);
+        acc += lr * dyn_tree_predict_row(&m->trees[r * n_out + k], x);
     return acc;
+}
+
+typedef struct {
+    const dyn_forest_t* m;
+    const double* X;
+    double* out;
+    size_t rows;
+    // 0 = predict, 1 = predictProba, 2 = apply
+    int mode;
+} forest_pred_par_t;
+
+static void forest_pred_worker(void* arg, unsigned worker, unsigned nworkers,
+    mlk_par_ctx_t* bar)
+{
+    const forest_pred_par_t* p = (const forest_pred_par_t*)arg;
+    const dyn_forest_t* m = p->m;
+    const double* X = p->X;
+    double* out = p->out;
+    size_t cols = m->n_features, n_trees = m->n_trees, nc = m->n_classes;
+    size_t i0 = (p->rows * (size_t)worker) / (size_t)nworkers;
+    size_t i1 = (p->rows * (size_t)(worker + 1u)) / (size_t)nworkers;
+    double votes[256];
+    size_t i, ti, c;
+
+    (void)bar;
+    if (p->mode == 2) {
+        for (i = i0; i < i1; i++) {
+            const double* xi = X + i * cols;
+            double* oi = out + i * n_trees;
+            if (m->opt.newton) {
+                for (ti = 0; ti < n_trees; ti++)
+                    oi[ti] = (double)dyn_tree_leaf_index_missing(&m->trees[ti], xi);
+            } else {
+                for (ti = 0; ti < n_trees; ti++)
+                    oi[ti] = (double)dyn_tree_leaf_index(&m->trees[ti], xi, cols);
+            }
+        }
+        return;
+    }
+
+    if (p->mode == 1) {
+        double inv_nt = n_trees ? (1.0 / (double)n_trees) : 1.0;
+        for (i = i0; i < i1; i++) {
+            const double* xi = X + i * cols;
+            double* oi = out + i * nc;
+            if (m->boosting) {
+                if (m->n_out == 1u) {
+                    double pr = 1.0 / (1.0 + exp(-dyn_forest_raw_score(m, xi, 0)));
+                    oi[0] = 1.0 - pr;
+                    oi[1] = pr;
+                } else {
+                    double mxf = 0.0, s = 0.0, inv_s;
+                    for (c = 0; c < nc; c++) {
+                        oi[c] = dyn_forest_raw_score(m, xi, c);
+                        if (c == 0u || oi[c] > mxf)
+                            mxf = oi[c];
+                    }
+                    for (c = 0; c < nc; c++) {
+                        oi[c] = exp(oi[c] - mxf);
+                        s += oi[c];
+                    }
+                    inv_s = 1.0 / s;
+                    for (c = 0; c < nc; c++)
+                        oi[c] *= inv_s;
+                }
+            } else {
+                memset(oi, 0, nc * sizeof(double));
+                for (ti = 0; ti < n_trees; ti++) {
+                    const dyn_tree_t* t = &m->trees[ti];
+                    uint32_t leaf;
+                    if (t->n_classes != nc || !t->proba)
+                        continue;
+                    leaf = dyn_tree_leaf_index(t, xi, cols);
+                    for (c = 0; c < nc; c++)
+                        oi[c] += t->proba[(size_t)leaf * nc + c];
+                }
+                for (c = 0; c < nc; c++)
+                    oi[c] *= inv_nt;
+            }
+        }
+        return;
+    }
+
+    /* mode == 0: predict */
+    if (m->boosting && m->classifier) {
+        for (i = i0; i < i1; i++) {
+            const double* xi = X + i * cols;
+            size_t k, best = 0;
+            double bestf = 0.0;
+            for (k = 0; k < m->n_out; k++) {
+                double f = dyn_forest_raw_score(m, xi, k);
+                if (k == 0u || f > bestf) {
+                    bestf = f;
+                    best = k;
+                }
+            }
+            out[i] = (m->n_out == 1u) ? m->classes[bestf > 0.0 ? 1u : 0u]
+                                      : m->classes[best];
+        }
+    } else if (m->boosting) {
+        double base0 = m->raw_base[0], lr = m->lr;
+        if (m->opt.newton) {
+            for (i = i0; i < i1; i++) {
+                const double* xi = X + i * cols;
+                double acc = base0;
+                for (ti = 0; ti < n_trees; ti++)
+                    acc += lr * dyn_tree_predict_row_missing(&m->trees[ti], xi);
+                out[i] = acc;
+            }
+        } else {
+            for (i = i0; i < i1; i++) {
+                const double* xi = X + i * cols;
+                double acc = base0;
+                for (ti = 0; ti < n_trees; ti++)
+                    acc += lr * dyn_tree_predict_row(&m->trees[ti], xi);
+                out[i] = acc;
+            }
+        }
+    } else if (!m->classifier) {
+        double inv_nt = n_trees ? (1.0 / (double)n_trees) : 1.0;
+        for (i = i0; i < i1; i++) {
+            const double* xi = X + i * cols;
+            double acc = 0.0;
+            for (ti = 0; ti < n_trees; ti++)
+                acc += dyn_tree_predict_row(&m->trees[ti], xi);
+            out[i] = acc * inv_nt;
+        }
+    } else if (n_trees == 1u && m->trees[0].n_classes != nc) {
+        const dyn_tree_t* t0 = &m->trees[0];
+        for (i = i0; i < i1; i++)
+            out[i] = dyn_tree_predict_row(t0, X + i * cols);
+    } else {
+        for (i = i0; i < i1; i++) {
+            const double* xi = X + i * cols;
+            size_t best = 0;
+            memset(votes, 0, nc * sizeof(double));
+            for (ti = 0; ti < n_trees; ti++) {
+                const dyn_tree_t* t = &m->trees[ti];
+                uint32_t leaf;
+                if (t->n_classes != nc || !t->proba) {
+                    double lab = dyn_tree_predict_row(t, xi);
+                    votes[forest_find_class(m->classes, nc, lab)] += 1.0;
+                    continue;
+                }
+                leaf = dyn_tree_leaf_index(t, xi, cols);
+                for (c = 0; c < nc; c++)
+                    votes[c] += t->proba[(size_t)leaf * nc + c];
+            }
+            for (c = 1u; c < nc; c++)
+                if (votes[c] > votes[best])
+                    best = c;
+            out[i] = m->classes[best];
+        }
+    }
 }
 
 static JSValue dyn_forest_predict_impl(JSContext* ctx, JSValueConst this_val,
@@ -580,10 +1130,9 @@ static JSValue dyn_forest_predict_impl(JSContext* ctx, JSValueConst this_val,
     dyn_matrix_t mx = { 0 };
     dyn_csr_t* S = NULL;
     dyn_ml_row_src rs = { 0 };
-    double *out = NULL, *votes = NULL;
+    double* out = NULL;
     size_t rows, i, ti, c;
     int as_f64 = 0;
-    JSValue result;
     JSValueConst xa, rows_arg, cols_arg;
 
     dyn_ml_into_args(into, argc, argv, &xa, &rows_arg, &cols_arg);
@@ -622,83 +1171,82 @@ static JSValue dyn_forest_predict_impl(JSContext* ctx, JSValueConst this_val,
             return JS_EXCEPTION;
         }
     } else {
-        out = (double*)malloc(rows * sizeof(double));
-    }
-    if (m->classifier && !votes)
-        votes = (double*)calloc(m->n_classes, sizeof(double));
-    if (!out || (m->classifier && !votes)) {
-        if (!into)
-            free(out);
-        free(votes);
-        dyn_matrix_free(&mx);
-        return JS_ThrowOutOfMemory(ctx);
-    }
-    dyn_fiber_offload();
-    if (dyn_ml_row_src_init(ctx, &rs, &mx, S)) {
-        if (!into)
-            free(out);
-        free(votes);
-        dyn_matrix_free(&mx);
-        return JS_EXCEPTION;
-    }
-    for (i = 0; i < rows; i++) {
-        const double* xi = dyn_ml_row_at(&rs, i);
-        if (m->boosting && m->classifier) {
-            size_t k, best = 0;
-            double bestf = 0.0;
-            for (k = 0; k < m->n_out; k++) {
-                double f = dyn_forest_raw_score(m, xi, k);
-                if (k == 0 || f > bestf) {
-                    bestf = f;
-                    best = k;
-                }
-            }
-            out[i] = (m->n_out == 1) ? m->classes[bestf > 0.0 ? 1 : 0]
-                                     : m->classes[best];
-        } else if (m->boosting) {
-            double acc = m->raw_base[0];
-            for (ti = 0; ti < m->n_trees; ti++)
-                acc += m->lr * dyn_tree_predict_row(&m->trees[ti], xi);
-            out[i] = acc;
-        } else if (!m->classifier) {
-            double acc = 0.0;
-            for (ti = 0; ti < m->n_trees; ti++)
-                acc += dyn_tree_predict_row(&m->trees[ti], xi);
-            out[i] = acc / (double)m->n_trees;
-        } else {
-            size_t best = 0;
-            memset(votes, 0, m->n_classes * sizeof(double));
-            for (ti = 0; ti < m->n_trees; ti++) {
-                const dyn_tree_t* t = &m->trees[ti];
-                uint32_t leaf;
-                if (t->n_classes != m->n_classes || !t->proba) {
-                    double lab = dyn_tree_predict_row(t, xi);
-                    for (c = 0; c < m->n_classes; c++)
-                        if (m->classes[c] == lab) {
-                            votes[c] += 1.0;
-                            break;
-                        }
-                    continue;
-                }
-                leaf = dyn_tree_leaf_index(t, xi, rs.cols);
-                for (c = 0; c < m->n_classes; c++)
-                    votes[c] += t->proba[(size_t)leaf * m->n_classes + c];
-            }
-            for (c = 1; c < m->n_classes; c++)
-                if (votes[c] > votes[best])
-                    best = c;
-            out[i] = m->classes[best];
+        out = (double*)malloc((rows ? rows : 1u) * sizeof(double));
+        if (!out) {
+            dyn_matrix_free(&mx);
+            return JS_ThrowOutOfMemory(ctx);
         }
     }
-    dyn_ml_row_src_free(&rs);
+    dyn_fiber_offload();
+    if (!S) {
+        forest_pred_par_t p;
+        size_t work = rows * (m->n_trees ? m->n_trees : 1u);
+        unsigned nw = (work >= 16384u && rows >= 128u) ? mlk_par_plan(rows, 128u, 0u) : 1u;
+        p.m = m;
+        p.X = mx.data;
+        p.out = out;
+        p.rows = rows;
+        p.mode = 0;
+        mlk_par_run(nw, forest_pred_worker, &p);
+    } else {
+        double votes[256];
+        if (dyn_ml_row_src_init(ctx, &rs, &mx, S)) {
+            if (!into)
+                free(out);
+            dyn_matrix_free(&mx);
+            return JS_EXCEPTION;
+        }
+        for (i = 0; i < rows; i++) {
+            const double* xi = dyn_ml_row_at(&rs, i);
+            if (m->boosting && m->classifier) {
+                size_t k, best = 0;
+                double bestf = 0.0;
+                for (k = 0; k < m->n_out; k++) {
+                    double f = dyn_forest_raw_score(m, xi, k);
+                    if (k == 0 || f > bestf) {
+                        bestf = f;
+                        best = k;
+                    }
+                }
+                out[i] = (m->n_out == 1) ? m->classes[bestf > 0.0 ? 1 : 0]
+                                         : m->classes[best];
+            } else if (m->boosting) {
+                double acc = m->raw_base[0];
+                for (ti = 0; ti < m->n_trees; ti++)
+                    acc += m->lr * (m->opt.newton ? dyn_tree_predict_row_missing(&m->trees[ti], xi) : dyn_tree_predict_row(&m->trees[ti], xi));
+                out[i] = acc;
+            } else if (!m->classifier) {
+                double acc = 0.0;
+                for (ti = 0; ti < m->n_trees; ti++)
+                    acc += dyn_tree_predict_row(&m->trees[ti], xi);
+                out[i] = acc / (double)m->n_trees;
+            } else {
+                size_t best = 0;
+                memset(votes, 0, m->n_classes * sizeof(double));
+                for (ti = 0; ti < m->n_trees; ti++) {
+                    const dyn_tree_t* t = &m->trees[ti];
+                    uint32_t leaf;
+                    if (t->n_classes != m->n_classes || !t->proba) {
+                        double lab = dyn_tree_predict_row(t, xi);
+                        votes[forest_find_class(m->classes, m->n_classes, lab)] += 1.0;
+                        continue;
+                    }
+                    leaf = dyn_tree_leaf_index(t, xi, rs.cols);
+                    for (c = 0; c < m->n_classes; c++)
+                        votes[c] += t->proba[(size_t)leaf * m->n_classes + c];
+                }
+                for (c = 1; c < m->n_classes; c++)
+                    if (votes[c] > votes[best])
+                        best = c;
+                out[i] = m->classes[best];
+            }
+        }
+        dyn_ml_row_src_free(&rs);
+    }
     dyn_matrix_free(&mx);
-    free(votes);
     if (into)
         return JS_NewInt64(ctx, (int64_t)rows);
-    result = dyn_ml_predict_result(ctx, out, rows, as_f64);
-    if (!into)
-        free(out);
-    return result;
+    return dyn_ml_predict_result_take(ctx, out, rows, as_f64);
 }
 
 JSValue dyn_forest_predict(JSContext* ctx, JSValueConst this_val,
@@ -764,47 +1312,59 @@ JSValue dyn_forest_predict_proba(JSContext* ctx, JSValueConst this_val,
         return JS_ThrowOutOfMemory(ctx);
     }
     dyn_fiber_offload();
-    if (dyn_ml_row_src_init(ctx, &rs, &mx, S)) {
-        free(out);
-        dyn_matrix_free(&mx);
-        return JS_EXCEPTION;
-    }
-    for (i = 0; i < rows; i++) {
-        const double* xi = dyn_ml_row_at(&rs, i);
-        if (m->boosting) {
-            if (m->n_out == 1) {
-                double p = 1.0 / (1.0 + exp(-dyn_forest_raw_score(m, xi, 0)));
-                out[i * k + 0] = 1.0 - p;
-                out[i * k + 1] = p;
-            } else {
-                double mxf = 0.0, s = 0.0;
-                for (c = 0; c < k; c++) {
-                    out[i * k + c] = dyn_forest_raw_score(m, xi, c);
-                    if (c == 0 || out[i * k + c] > mxf)
-                        mxf = out[i * k + c];
-                }
-                for (c = 0; c < k; c++) {
-                    out[i * k + c] = exp(out[i * k + c] - mxf);
-                    s += out[i * k + c];
-                }
-                for (c = 0; c < k; c++)
-                    out[i * k + c] /= s;
-            }
-            continue;
+    if (!S) {
+        forest_pred_par_t p;
+        size_t work = rows * (m->n_trees ? m->n_trees : 1u);
+        unsigned nw = (work >= 16384u && rows >= 128u) ? mlk_par_plan(rows, 128u, 0u) : 1u;
+        p.m = m;
+        p.X = mx.data;
+        p.out = out;
+        p.rows = rows;
+        p.mode = 1;
+        mlk_par_run(nw, forest_pred_worker, &p);
+    } else {
+        if (dyn_ml_row_src_init(ctx, &rs, &mx, S)) {
+            free(out);
+            dyn_matrix_free(&mx);
+            return JS_EXCEPTION;
         }
-        for (ti = 0; ti < m->n_trees; ti++) {
-            const dyn_tree_t* t = &m->trees[ti];
-            uint32_t leaf;
-            if (t->n_classes != k || !t->proba)
+        for (i = 0; i < rows; i++) {
+            const double* xi = dyn_ml_row_at(&rs, i);
+            if (m->boosting) {
+                if (m->n_out == 1) {
+                    double p = 1.0 / (1.0 + exp(-dyn_forest_raw_score(m, xi, 0)));
+                    out[i * k + 0] = 1.0 - p;
+                    out[i * k + 1] = p;
+                } else {
+                    double mxf = 0.0, s = 0.0;
+                    for (c = 0; c < k; c++) {
+                        out[i * k + c] = dyn_forest_raw_score(m, xi, c);
+                        if (c == 0 || out[i * k + c] > mxf)
+                            mxf = out[i * k + c];
+                    }
+                    for (c = 0; c < k; c++) {
+                        out[i * k + c] = exp(out[i * k + c] - mxf);
+                        s += out[i * k + c];
+                    }
+                    for (c = 0; c < k; c++)
+                        out[i * k + c] /= s;
+                }
                 continue;
-            leaf = dyn_tree_leaf_index(t, xi, rs.cols);
+            }
+            for (ti = 0; ti < m->n_trees; ti++) {
+                const dyn_tree_t* t = &m->trees[ti];
+                uint32_t leaf;
+                if (t->n_classes != k || !t->proba)
+                    continue;
+                leaf = dyn_tree_leaf_index(t, xi, rs.cols);
+                for (c = 0; c < k; c++)
+                    out[i * k + c] += t->proba[(size_t)leaf * k + c];
+            }
             for (c = 0; c < k; c++)
-                out[i * k + c] += t->proba[(size_t)leaf * k + c];
+                out[i * k + c] /= (double)m->n_trees;
         }
-        for (c = 0; c < k; c++)
-            out[i * k + c] /= (double)m->n_trees;
+        dyn_ml_row_src_free(&rs);
     }
-    dyn_ml_row_src_free(&rs);
     dyn_matrix_free(&mx);
     result = dyn_ml_matrix_to_js(ctx, out, rows, k, 0);
     free(out);
@@ -818,7 +1378,7 @@ JSValue dyn_forest_apply(JSContext* ctx, JSValueConst this_val,
     dyn_forest_t* m;
     dyn_matrix_t mx = { 0 };
     double* out;
-    size_t rows, i, ti;
+    size_t rows;
     JSValue result;
     JSValueConst rows_arg = argc > 1 ? argv[1] : JS_UNDEFINED;
     JSValueConst cols_arg = argc > 2 ? argv[2] : JS_UNDEFINED;
@@ -847,12 +1407,16 @@ JSValue dyn_forest_apply(JSContext* ctx, JSValueConst this_val,
         return JS_ThrowOutOfMemory(ctx);
     }
     dyn_fiber_offload();
-    for (i = 0; i < rows; i++) {
-        const double* xi = mx.data + i * mx.cols;
-        for (ti = 0; ti < m->n_trees; ti++)
-            out[i * m->n_trees + ti] = (double)(m->opt.newton
-                    ? dyn_tree_leaf_index_missing(&m->trees[ti], xi)
-                    : dyn_tree_leaf_index(&m->trees[ti], xi, mx.cols));
+    {
+        forest_pred_par_t p;
+        size_t work = rows * (m->n_trees ? m->n_trees : 1u);
+        unsigned nw = (work >= 16384u && rows >= 128u) ? mlk_par_plan(rows, 128u, 0u) : 1u;
+        p.m = m;
+        p.X = mx.data;
+        p.out = out;
+        p.rows = rows;
+        p.mode = 2;
+        mlk_par_run(nw, forest_pred_worker, &p);
     }
     dyn_matrix_free(&mx);
     result = dyn_ml_matrix_to_js(ctx, out, rows, m->n_trees, 0);

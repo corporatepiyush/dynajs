@@ -116,6 +116,41 @@ JSValue dyn_gmm_fit(JSContext* ctx, JSValueConst this_val, int argc,
     return JS_DupValue(ctx, this_val);
 }
 
+typedef struct {
+    const dyn_gmm_t* m;
+    const double* X;
+    double* out;
+    size_t rows;
+} gmm_pred_lbl_par_t;
+
+static void gmm_pred_lbl_worker(void* arg, unsigned worker, unsigned nworkers,
+    mlk_par_ctx_t* bar)
+{
+    const gmm_pred_lbl_par_t* p = (const gmm_pred_lbl_par_t*)arg;
+    const dyn_gmm_t* m = p->m;
+    const double* X = p->X;
+    double* out = p->out;
+    size_t cols = m->cols, k = m->k;
+    size_t i0 = (p->rows * (size_t)worker) / (size_t)nworkers;
+    size_t i1 = (p->rows * (size_t)(worker + 1u)) / (size_t)nworkers;
+    size_t i, c;
+
+    (void)bar;
+    for (i = i0; i < i1; i++) {
+        const double* xi = X + i * cols;
+        double best = -HUGE_VAL;
+        size_t bestc = 0;
+        for (c = 0; c < k; c++) {
+            double sc = dyn_gmm_logpdf(m, xi, c);
+            if (sc > best) {
+                best = sc;
+                bestc = c;
+            }
+        }
+        out[i] = (double)bestc;
+    }
+}
+
 static JSValue dyn_gmm_predict_impl(JSContext* ctx, JSValueConst this_val,
     int argc, JSValueConst* argv, int proba,
     int into)
@@ -127,7 +162,6 @@ static JSValue dyn_gmm_predict_impl(JSContext* ctx, JSValueConst this_val,
     double* out = NULL;
     size_t rows, i, c;
     int flat, as_f64 = 0;
-    JSValue result;
     JSValueConst xa, rows_arg, cols_arg;
 
     dyn_ml_into_args(into, argc, argv, &xa, &rows_arg, &cols_arg);
@@ -178,54 +212,61 @@ static JSValue dyn_gmm_predict_impl(JSContext* ctx, JSValueConst this_val,
             return JS_EXCEPTION;
         }
     } else {
-        out = (double*)malloc(rows * (proba ? m->k : 1) * sizeof(double));
+        size_t n_el = rows * (proba ? m->k : 1u);
+        out = (double*)malloc((n_el ? n_el : 1u) * sizeof(double));
         if (!out) {
             dyn_matrix_free(&mx);
             return JS_ThrowOutOfMemory(ctx);
         }
     }
     dyn_fiber_offload();
-    if (dyn_ml_row_src_init(ctx, &rs, &mx, S)) {
-        if (!into)
-            free(out);
-        dyn_matrix_free(&mx);
-        return JS_EXCEPTION;
-    }
-    if (proba) {
-        for (i = 0; i < rows; i++)
-            dyn_gmm_estep(m, dyn_ml_row_at(&rs, i), 1, out + i * m->k);
+    if (!S) {
+        if (proba) {
+            dyn_gmm_estep(m, mx.data, rows, out);
+        } else {
+            gmm_pred_lbl_par_t p;
+            size_t work = rows * m->k * m->cols;
+            unsigned nw = (work >= 65536u && rows >= 256u)
+                ? mlk_par_plan(rows, 256u, 0u)
+                : 1u;
+            p.m = m;
+            p.X = mx.data;
+            p.out = out;
+            p.rows = rows;
+            mlk_par_run(nw, gmm_pred_lbl_worker, &p);
+        }
     } else {
-        double* sc = (double*)malloc(m->k * sizeof(double));
-        if (!sc) {
+        if (dyn_ml_row_src_init(ctx, &rs, &mx, S)) {
             if (!into)
                 free(out);
-            dyn_ml_row_src_free(&rs);
             dyn_matrix_free(&mx);
-            return JS_ThrowOutOfMemory(ctx);
+            return JS_EXCEPTION;
         }
-        for (i = 0; i < rows; i++) {
-            const double* xi = dyn_ml_row_at(&rs, i);
-            double best = -HUGE_VAL;
-            size_t bestc = 0;
-            for (c = 0; c < m->k; c++) {
-                sc[c] = dyn_gmm_logpdf(m, xi, c);
-                if (sc[c] > best) {
-                    best = sc[c];
-                    bestc = c;
+        if (proba) {
+            for (i = 0; i < rows; i++)
+                dyn_gmm_estep(m, dyn_ml_row_at(&rs, i), 1u, out + i * m->k);
+        } else {
+            for (i = 0; i < rows; i++) {
+                const double* xi = dyn_ml_row_at(&rs, i);
+                double best = -HUGE_VAL;
+                size_t bestc = 0;
+                for (c = 0; c < m->k; c++) {
+                    double sc = dyn_gmm_logpdf(m, xi, c);
+                    if (sc > best) {
+                        best = sc;
+                        bestc = c;
+                    }
                 }
+                out[i] = (double)bestc;
             }
-            out[i] = (double)bestc;
         }
-        free(sc);
+        dyn_ml_row_src_free(&rs);
     }
-    dyn_ml_row_src_free(&rs);
     dyn_matrix_free(&mx);
     if (into)
         return JS_NewInt64(ctx, (int64_t)rows);
-    result = proba ? dyn_ml_matrix_to_js(ctx, out, rows, m->k, flat)
-                   : dyn_ml_predict_result(ctx, out, rows, as_f64);
-    free(out);
-    return result;
+    return proba ? dyn_ml_matrix_to_js_take(ctx, out, rows, m->k, flat)
+                 : dyn_ml_predict_result_take(ctx, out, rows, as_f64);
 }
 
 JSValue dyn_gmm_predict(JSContext* ctx, JSValueConst t, int argc,

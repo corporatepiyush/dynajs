@@ -220,43 +220,50 @@ void dyn_ml_kv_sort_r(dyn_tree_kv_t* a, size_t n, size_t depth,
     }
 }
 
-static uint64_t dyn_ml_kv_ukey(double d)
+static inline uint64_t dyn_ml_kv_ukey(double d)
 {
     uint64_t u;
+    if (d == 0.0)
+        d = 0.0;
     memcpy(&u, &d, 8);
     return u ^ ((uint64_t)((int64_t)u >> 63) | 0x8000000000000000ull);
 }
 
-int dyn_ml_kv_radix(dyn_tree_kv_t* a, size_t n)
+int dyn_ml_kv_radix_buf(dyn_tree_kv_t* a, size_t n, dyn_tree_kv_t* tmp)
 {
     size_t cnt[8][256];
-    dyn_tree_kv_t *src = a, *dst, *tmp;
+    dyn_tree_kv_t *src = a, *dst;
     size_t i, p, b;
-    if (n < 2 || n > SIZE_MAX / sizeof(*a))
-        return -1;
-    tmp = (dyn_tree_kv_t*)malloc(n * sizeof(*a));
-    if (!tmp)
+    uint64_t first_u;
+    if (n < 2 || !tmp)
         return -1;
     memset(cnt, 0, sizeof(cnt));
     for (i = 0; i < n; i++) {
         uint64_t u = dyn_ml_kv_ukey(a[i].key);
-        for (p = 0; p < 8; p++)
-            cnt[p][(u >> (8 * p)) & 255]++;
+        cnt[0][u & 255u]++;
+        cnt[1][(u >> 8) & 255u]++;
+        cnt[2][(u >> 16) & 255u]++;
+        cnt[3][(u >> 24) & 255u]++;
+        cnt[4][(u >> 32) & 255u]++;
+        cnt[5][(u >> 40) & 255u]++;
+        cnt[6][(u >> 48) & 255u]++;
+        cnt[7][(u >> 56) & 255u]++;
     }
+    first_u = dyn_ml_kv_ukey(a[0].key);
     dst = tmp;
-    for (p = 0; p < 8; p++) {
+    for (p = 0; p < 8u; p++) {
         size_t* c = cnt[p];
         size_t s = 0;
-        unsigned sh = (unsigned)(8 * p);
-        if (c[(dyn_ml_kv_ukey(a[0].key) >> sh) & 255] == n)
+        unsigned sh = (unsigned)(8u * p);
+        if (c[(first_u >> sh) & 255u] == n)
             continue;
-        for (b = 0; b < 256; b++) {
+        for (b = 0; b < 256u; b++) {
             size_t t = c[b];
             c[b] = s;
             s += t;
         }
         for (i = 0; i < n; i++)
-            dst[c[(dyn_ml_kv_ukey(src[i].key) >> sh) & 255]++] = src[i];
+            dst[c[(dyn_ml_kv_ukey(src[i].key) >> sh) & 255u]++] = src[i];
         {
             dyn_tree_kv_t* t = src;
             src = dst;
@@ -265,6 +272,19 @@ int dyn_ml_kv_radix(dyn_tree_kv_t* a, size_t n)
     }
     if (src != a)
         memcpy(a, src, n * sizeof(*a));
-    free(tmp);
     return 0;
+}
+
+int dyn_ml_kv_radix(dyn_tree_kv_t* a, size_t n)
+{
+    dyn_tree_kv_t* tmp;
+    int rc;
+    if (n < 2 || n > SIZE_MAX / sizeof(*a))
+        return -1;
+    tmp = (dyn_tree_kv_t*)malloc(n * sizeof(*a));
+    if (!tmp)
+        return -1;
+    rc = dyn_ml_kv_radix_buf(a, n, tmp);
+    free(tmp);
+    return rc;
 }
