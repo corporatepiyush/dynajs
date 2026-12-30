@@ -208,22 +208,44 @@ jobs:
   ios-simulator:
     name: iOS Simulator (arm64, dyna:ui + SDL3 + raylib)
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+
+      - name: Cache iOS SDL3, raylib, and UI deps
+        uses: actions/cache@v6
+        with:
+          path: |
+            .obj-ios/sdl3-*-iphonesimulator-arm64
+            .obj-ios/raylib-*-iphonesimulator-arm64
+            third_party/ui
+          key: ios-deps-v1-macos15-${{ hashFiles('tools/ios/build-ios.sh', 'tools/fetch-ui-deps.sh') }}
 
       - uses: ./.github/actions/setup-dynajs
         with:
           mode: build
 
-      - name: Install SDL3, raylib, cmake, ninja and build host binary
+      - name: Install SDL3, raylib, cmake, ninja, boot simulator, and build host binary
         shell: bash
         run: |
           set -euo pipefail
+          # Boot the iPhone Simulator concurrently with Homebrew + host build so
+          # simulator boot and first-boot daemon warm-up finish before smoke runs.
+          tools/ios/build-ios.sh sim >/tmp/ios-sim-boot.log 2>&1 &
+          SIM_PID=$!
+          trap 'kill "$SIM_PID" 2>/dev/null || true' EXIT
+
           HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 brew install --quiet sdl3 raylib cmake ninja
           ./tools/fetch-ui-deps.sh
           rm -rf .agent-work
           UI=1 SDL3=1 RAYLIB=1 WERROR=1 ./build.sh release
+
+          if ! wait "$SIM_PID"; then
+            cat /tmp/ios-sim-boot.log
+            exit 1
+          fi
+          trap - EXIT
+          cat /tmp/ios-sim-boot.log
 
       - name: Build and smoke-test iOS Simulator app (dyna:ui + SDL3 + raylib)
         shell: bash
