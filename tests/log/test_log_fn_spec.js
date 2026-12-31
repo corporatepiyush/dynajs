@@ -8,6 +8,52 @@ const m = describeModule("dyna:log");
 
 const LEVELS = ["trace", "debug", "info", "warn", "error", "fatal", "silent"];
 
+// Run before Logger file-sink tests start background dyn_pool threads so fork() in exec() stays single-threaded under macOS ASan.
+m.fn("debug", (t) => {
+    t.it("returns a callable namespace printer respecting $DEBUG wildcard and negation rules", (a) => {
+        const prev = getEnv("DEBUG");
+        try {
+            setEnv("DEBUG", "");
+            const dOff = debug("app:http");
+            a.expect(typeof dOff).toBe("function");
+            a.expect(dOff("silent message", { k: 1 })).toBeUndefined();
+
+            setEnv("DEBUG", "app:*,-app:secret");
+            const dNeg = debug("app:secret");
+            a.expect(typeof dNeg).toBe("function");
+            a.expect(dNeg("negated")).toBeUndefined();
+
+            setEnv("DEBUG", "-app:*,app:exact");
+            const dOff2 = debug("app:other");
+            a.expect(dOff2("still off")).toBeUndefined();
+
+            const bin = args()[0] || "./dynajs";
+            const active = exec(bin, [
+                "-m",
+                "-e",
+                'import { debug } from "dyna:log"; debug("app:http")("hello-debug"); debug("app:secret")("hidden-debug");',
+            ], {
+                env: { DEBUG: "app:*,-app:secret" },
+                extendEnv: true,
+                timeoutMs: 15000,
+            });
+            a.expect(active.code).toBe(0);
+            a.expect(active.stderr).toContain("app:http");
+            a.expect(active.stderr).toContain("hello-debug");
+            a.expect(active.stderr).not.toContain("hidden-debug");
+        } finally {
+            if (prev === undefined) unsetEnv("DEBUG");
+            else setEnv("DEBUG", prev);
+        }
+
+        a.throws(() => debug("bad\0ns"), TypeError);
+        verify.hostileArgs(a, (x) => debug(x));
+        verify.prototypeIntegrity(a, () => {
+            debug("proto:ns");
+        });
+    });
+});
+
 m.cls("Logger", (c) => {
     let dir = "";
 
@@ -503,50 +549,6 @@ m.cls("Logger", (c) => {
             verify.prototypeIntegrity(a, () => {
                 log.flush();
             });
-        });
-    });
-});
-
-m.fn("debug", (t) => {
-    t.it("returns a callable namespace printer respecting $DEBUG wildcard and negation rules", (a) => {
-        const prev = getEnv("DEBUG");
-        try {
-            setEnv("DEBUG", "");
-            const dOff = debug("app:http");
-            a.expect(typeof dOff).toBe("function");
-            a.expect(dOff("silent message", { k: 1 })).toBeUndefined();
-
-            setEnv("DEBUG", "app:*,-app:secret");
-            const dNeg = debug("app:secret");
-            a.expect(typeof dNeg).toBe("function");
-            a.expect(dNeg("negated")).toBeUndefined();
-
-            setEnv("DEBUG", "-app:*,app:exact");
-            const dOff2 = debug("app:other");
-            a.expect(dOff2("still off")).toBeUndefined();
-
-            const bin = args()[0] || "./dynajs";
-            const active = exec(bin, [
-                "-m",
-                "-e",
-                'import { debug } from "dyna:log"; debug("app:http")("hello-debug"); debug("app:secret")("hidden-debug");',
-            ], {
-                env: { DEBUG: "app:*,-app:secret" },
-                extendEnv: true,
-            });
-            a.expect(active.code).toBe(0);
-            a.expect(active.stderr).toContain("app:http");
-            a.expect(active.stderr).toContain("hello-debug");
-            a.expect(active.stderr).not.toContain("hidden-debug");
-        } finally {
-            if (prev === undefined) unsetEnv("DEBUG");
-            else setEnv("DEBUG", prev);
-        }
-
-        a.throws(() => debug("bad\0ns"), TypeError);
-        verify.hostileArgs(a, (x) => debug(x));
-        verify.prototypeIntegrity(a, () => {
-            debug("proto:ns");
         });
     });
 });

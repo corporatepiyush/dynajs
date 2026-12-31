@@ -901,35 +901,56 @@ build_sdl_from_source() {
         || die "the SDL build failed (see $LOG_FILE)."
 }
 
+raylib_has_wayland() {
+    local pc="$1" libdir lib
+    libdir=$(PKG_CONFIG_PATH="$pc:${PKG_CONFIG_PATH:-}" pkg-config --variable=libdir raylib 2>/dev/null) || return 1
+    for lib in "$libdir"/libraylib.so*; do
+        [ -f "$lib" ] || continue
+        grep -q "Wayland: " "$lib" 2>/dev/null && return 0
+    done
+    return 1
+}
+
 raylib_ok() {
     local pc
     pc="$(brew_pc raylib)"
+    [ -n "${DEPS_PREFIX:-}" ] && pc="$DEPS_PREFIX/lib/pkgconfig:$DEPS_PREFIX/lib64/pkgconfig:$pc"
     [ -n "$RAYLIB_PREFIX" ] && pc="$RAYLIB_PREFIX/lib/pkgconfig:$RAYLIB_PREFIX/lib64/pkgconfig:$pc"
-    PKG_CONFIG_PATH="$pc:${PKG_CONFIG_PATH:-}" pkg-config --atleast-version="$RAYLIB_MIN" raylib 2>/dev/null
+    PKG_CONFIG_PATH="$pc:${PKG_CONFIG_PATH:-}" pkg-config --atleast-version="$RAYLIB_MIN" raylib 2>/dev/null || return 1
+    if [ "$OS" = "linux" ] && { [ -n "${WAYLAND_DISPLAY:-}" ] || [ "${XDG_SESSION_TYPE:-}" = "wayland" ]; }; then
+        raylib_has_wayland "$pc" || return 1
+    fi
+    return 0
 }
 
-# raylib from its GitHub tag, checked against the pinned commit, built with CMake into the cache.
+# raylib from its GitHub tag, checked against the pinned commit, built with CMake into $DEPS_PREFIX
+# (on Linux, builds both Wayland for Hyprland/Sway/etc. and X11 into bundled GLFW).
 build_raylib_from_source() {
     local dir="$BUILD_ROOT/raylib-$RAYLIB_TAG" got
+    local prefix="${DEPS_PREFIX:-$dir/prefix}"
+    local extra_cmake=""
     command -v cmake >/dev/null 2>&1 || die "--with-raylib needs cmake to build raylib from source (or a raylib >= $RAYLIB_MIN package)."
     if [ "$OS" = "linux" ] && [ -n "$PKG_INSTALL" ]; then
-        install_packages "raylib build dependencies (X11, OpenGL)" "$(install_dep_hint "" "" \
-            "libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev" \
-            "libX11-devel libXrandr-devel libXinerama-devel libXcursor-devel libXi-devel mesa-libGL-devel" \
-            "libx11 libxrandr libxinerama libxcursor libxi mesa" "")" \
-            || warn "the X11/OpenGL development packages failed; the raylib build may fail."
+        install_packages "raylib build dependencies (Wayland, X11, OpenGL)" "$(install_dep_hint "" "" \
+            "libwayland-dev libxkbcommon-dev wayland-protocols libegl1-mesa-dev libgl1-mesa-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev" \
+            "wayland-devel libxkbcommon-devel wayland-protocols-devel mesa-libEGL-devel mesa-libGL-devel libX11-devel libXrandr-devel libXinerama-devel libXcursor-devel libXi-devel" \
+            "wayland libxkbcommon wayland-protocols mesa libx11 libxrandr libxinerama libxcursor libxi" "")" \
+            || warn "the Wayland/X11/OpenGL development packages failed; the raylib build may fail."
     fi
+    [ "$OS" = "linux" ] && extra_cmake="-DGLFW_BUILD_WAYLAND=ON -DGLFW_BUILD_X11=ON"
     rm -rf "$dir"
     step "git clone --depth 1 --branch $RAYLIB_TAG https://github.com/raysan5/raylib.git"
     run git clone --quiet --depth 1 --branch "$RAYLIB_TAG" https://github.com/raysan5/raylib.git "$dir/src" >>"$LOG_FILE" 2>&1 \
         || die "could not clone raylib $RAYLIB_TAG (see $LOG_FILE)."
     got=$(git -C "$dir/src" rev-parse HEAD)
     [ "$got" = "$RAYLIB_COMMIT" ] || die "raylib tag $RAYLIB_TAG resolved to $got, not the pinned $RAYLIB_COMMIT; refusing to build it."
-    step "cmake build of raylib $RAYLIB_TAG into $dir/prefix"
+    step "cmake build of raylib $RAYLIB_TAG into $prefix"
+    # shellcheck disable=SC2086
     ( cd "$dir/src" && run cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_EXAMPLES=OFF \
-        -DCMAKE_INSTALL_PREFIX="$dir/prefix" && run cmake --build build -j "$JOBS" && run cmake --install build ) >>"$LOG_FILE" 2>&1 \
+        $extra_cmake -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_RPATH="$prefix/lib" \
+      && run cmake --build build -j "$JOBS" && run cmake --install build ) >>"$LOG_FILE" 2>&1 \
         || die "the raylib build failed (see $LOG_FILE)."
-    RAYLIB_PREFIX="$dir/prefix"
+    RAYLIB_PREFIX="$prefix"
     export RAYLIB_PREFIX
 }
 

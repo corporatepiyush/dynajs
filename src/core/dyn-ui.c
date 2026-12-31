@@ -89,7 +89,7 @@ static void ui_vec_trim(ui_vec* v)
 
 static void* ui_vec_push(ui_vec* v)
 {
-    if (ui_vec_reserve(v, v->n + 1))
+    if (ui_vec_reserve(v, v->n + 1) || !v->p)
         return NULL;
     return (char*)v->p + v->n++ * v->esz;
 }
@@ -283,6 +283,7 @@ struct dyn_ui {
     uint64_t reused;
     uint64_t cmds_gen;
     uint64_t tess_gen;
+    uint64_t tess_serial;
     double last_click_time;
     double now, wake;
     double press_time;
@@ -2869,11 +2870,11 @@ static void ui_grow_axis(dyn_ui_t* ui, int axis)
             }
             if (sz->kind == DYN_UI_PERCENT)
                 v = inner * sz->value;
-            else if (!main && sz->kind == DYN_UI_GROW)
+            else if (!main && (sz->kind == DYN_UI_GROW || (grid && axis == 1 && ch->kind == UI_EL_BOX && sz->kind == DYN_UI_FIT && e->layout.align_y == DYN_UI_START)))
                 v = (wraps || grid) && lh_tab && chw->line >= 0 && chw->line < nlines ? lh_tab[chw->line] : inner;
             else
                 v = fit;
-            if (!main && sz->kind != DYN_UI_FIXED && v > inner && !ui_clips(e, axis) && !wraps && !grid) {
+            if (!main && sz->kind != DYN_UI_FIXED && v > inner && !ui_scrolls(e, axis) && !wraps && !grid) {
                 float mn = axis ? chw->min_h : chw->min_w;
                 v = inner > mn ? inner : mn;
             }
@@ -2916,7 +2917,7 @@ static void ui_grow_axis(dyn_ui_t* ui, int axis)
                 break;
             rem -= given;
         }
-        if (rem < -0.01f && !ui_clips(e, axis)) {
+        if (rem < -0.01f && !ui_scrolls(e, axis)) {
             float cap = 0;
             for (c = e->first; c >= 0; c = els[c].next) {
                 const ui_el* ch = &els[c];
@@ -3476,14 +3477,20 @@ static void ui_emit_scrollbars(dyn_ui_t* ui, const ui_el* e, const ui_el_work* w
         if (!ui_scrolls(e, a) || content <= view + 0.5f || view <= 0)
             continue;
         if (a) {
-            track.x = w->box.x + w->box.w - bw - 1;
-            track.y = w->box.y + 1;
+            float ins_r = e->id == 0x5C3EE700u ? ui->insets[2] : 0;
+            float dock_t = e->id == 0x5C3EE700u ? fmaxf(ui->insets[1], e->layout.pad_t - ui->rt.window_pad) : 0;
+            float dock_b = e->id == 0x5C3EE700u ? fmaxf(ui->insets[3], e->layout.pad_b - ui->rt.window_pad) : 0;
+            track.x = w->box.x + w->box.w - ins_r - bw - 1;
+            track.y = w->box.y + dock_t + 1;
             track.w = bw;
-            track.h = w->box.h - 2;
+            track.h = w->box.h - dock_t - dock_b - 2;
         } else {
-            track.x = w->box.x + 1;
-            track.y = w->box.y + w->box.h - bw - 1;
-            track.w = w->box.w - 2;
+            float ins_l = e->id == 0x5C3EE700u ? ui->insets[0] : 0;
+            float ins_r = e->id == 0x5C3EE700u ? ui->insets[2] : 0;
+            float dock_b = e->id == 0x5C3EE700u ? fmaxf(ui->insets[3], e->layout.pad_b - ui->rt.window_pad) : 0;
+            track.x = w->box.x + ins_l + 1;
+            track.y = w->box.y + w->box.h - dock_b - bw - 1;
+            track.w = w->box.w - ins_l - ins_r - 2;
             track.h = bw;
         }
         track_len = a ? track.h : track.w;
@@ -5343,7 +5350,7 @@ _Static_assert(sizeof(((dyn_ui_t*)0)->tpath[0]) == UI_T_MAXP * sizeof(ui_pt), "t
 
 static int ui_t_batch(dyn_ui_t* ui, uint32_t tex, const dyn_ui_rect* clip)
 {
-    dyn_ui_batch* b = ui->tbatch.n ? (dyn_ui_batch*)ui->tbatch.p + ui->tbatch.n - 1 : NULL;
+    dyn_ui_batch* b = (ui->tbatch.p && ui->tbatch.n) ? (dyn_ui_batch*)ui->tbatch.p + ui->tbatch.n - 1 : NULL;
     if (b && b->texture == tex && !memcmp(&b->clip, clip, sizeof(*clip)))
         return 0;
     if (b && b->count == 0) {
@@ -5762,6 +5769,33 @@ static int ui_t_ring(dyn_ui_t* ui, const dyn_ui_rect* r, float rad, float w, uin
     return 0;
 }
 
+// Returns 1 if primitive bbox [x0,y0,x1,y1] has no overlap with clip cl (zero visible pixels).
+static int ui_t_outside_clip(const dyn_ui_rect* cl, float x0, float y0, float x1, float y1)
+{
+    return !(cl->w > 0 && cl->h > 0) || x1 <= cl->x || y1 <= cl->y || x0 >= cl->x + cl->w || y0 >= cl->y + cl->h;
+}
+
+// Returns 1 if primitive bbox [x0,y0,x1,y1] lies strictly inside the integer-snapped clip cl with 1px margin.
+static int ui_t_inside_clip(const dyn_ui_rect* cl, float x0, float y0, float x1, float y1)
+{
+    float cx0 = floorf(cl->x), cy0 = floorf(cl->y);
+    float cx1 = cx0 + floorf(cl->w), cy1 = cy0 + floorf(cl->h);
+    return x0 >= cx0 + 1.0f && y0 >= cy0 + 1.0f && x1 <= cx1 - 1.0f && y1 <= cy1 - 1.0f;
+}
+
+// Reuses the active batch without splitting scissor state when the primitive is strictly inside both clips.
+static int ui_t_batch_for(dyn_ui_t* ui, uint32_t tex, const dyn_ui_rect* clip, float x0, float y0, float x1, float y1)
+{
+    dyn_ui_batch* b = (ui->tbatch.p && ui->tbatch.n) ? (dyn_ui_batch*)ui->tbatch.p + ui->tbatch.n - 1 : NULL;
+    if (b && b->texture == tex) {
+        if (!memcmp(&b->clip, clip, sizeof(*clip)))
+            return 0;
+        if (ui_t_inside_clip(clip, x0, y0, x1, y1) && ui_t_inside_clip(&b->clip, x0, y0, x1, y1))
+            return 0;
+    }
+    return ui_t_batch(ui, tex, clip);
+}
+
 int dyn_ui_tessellate(dyn_ui_t* ui, const dyn_ui_gvertex** vo, size_t* nv, const uint32_t** io, size_t* ni, const dyn_ui_batch** bo, size_t* nb)
 {
     const dyn_ui_cmd* cmds = ui->cmds.p;
@@ -5792,27 +5826,90 @@ int dyn_ui_tessellate(dyn_ui_t* ui, const dyn_ui_gvertex** vo, size_t* nv, const
     for (i = 0; i < ncmds && !rc; i++) {
         const dyn_ui_cmd* c = &cmds[i];
         switch (c->type) {
-        case DYN_UI_CMD_SHADOW:
-            rc = ui_t_batch(ui, DYN_UI_TEX_ATLAS, &cur) || ui_t_shadow(ui, &c->rect, c->radius, c->width, c->color, wu, wv);
+        case DYN_UI_CMD_SHADOW: {
+            float pad = c->width * 2.0f + 1.0f;
+            float x0 = c->rect.x - pad, y0 = c->rect.y - pad;
+            float x1 = c->rect.x + c->rect.w + pad, y1 = c->rect.y + c->rect.h + pad + c->width * 0.25f;
+            if (ui_t_outside_clip(&cur, x0, y0, x1, y1))
+                break;
+            rc = ui_t_batch_for(ui, DYN_UI_TEX_ATLAS, &cur, x0, y0, x1, y1) || ui_t_shadow(ui, &c->rect, c->radius, c->width, c->color, wu, wv);
             break;
-        case DYN_UI_CMD_RECT:
-            rc = ui_t_batch(ui, DYN_UI_TEX_ATLAS, &cur) || ui_t_fill(ui, &c->rect, c->radius, c->color, wu, wv);
+        }
+        case DYN_UI_CMD_RECT: {
+            float pad = c->radius >= 0.5f ? 1.0f : 0.0f;
+            float x0 = c->rect.x - pad, y0 = c->rect.y - pad;
+            float x1 = c->rect.x + c->rect.w + pad, y1 = c->rect.y + c->rect.h + pad;
+            if (ui_t_outside_clip(&cur, x0, y0, x1, y1))
+                break;
+            rc = ui_t_batch_for(ui, DYN_UI_TEX_ATLAS, &cur, x0, y0, x1, y1) || ui_t_fill(ui, &c->rect, c->radius, c->color, wu, wv);
             break;
-        case DYN_UI_CMD_BORDER:
-            rc = ui_t_batch(ui, DYN_UI_TEX_ATLAS, &cur) || ui_t_ring(ui, &c->rect, c->radius, c->width, c->color, wu, wv);
+        }
+        case DYN_UI_CMD_BORDER: {
+            float pad = c->radius >= 0.5f ? 1.0f : 0.0f;
+            float x0 = c->rect.x - pad, y0 = c->rect.y - pad;
+            float x1 = c->rect.x + c->rect.w + pad, y1 = c->rect.y + c->rect.h + pad;
+            if (ui_t_outside_clip(&cur, x0, y0, x1, y1))
+                break;
+            rc = ui_t_batch_for(ui, DYN_UI_TEX_ATLAS, &cur, x0, y0, x1, y1) || ui_t_ring(ui, &c->rect, c->radius, c->width, c->color, wu, wv);
             break;
-        case DYN_UI_CMD_GLYPHS:
-            rc = ui_t_batch(ui, DYN_UI_TEX_ATLAS, &cur) || ui_t_glyphs(ui, (const dyn_ui_quad*)ui->quads.p + c->first, c->count, c->color, inv_aw, inv_ah);
+        }
+        case DYN_UI_CMD_GLYPHS: {
+            const dyn_ui_quad* qs = (const dyn_ui_quad*)ui->quads.p + c->first;
+            uint32_t k, cnt = c->count;
+            float x0, y0, x1, y1;
+            if (!cnt || !(cur.w > 0 && cur.h > 0))
+                break;
+            x0 = qs[0].x0;
+            y0 = qs[0].y0;
+            x1 = qs[0].x1;
+            y1 = qs[0].y1;
+            for (k = 1; k < cnt; k++) {
+                if (qs[k].x0 < x0)
+                    x0 = qs[k].x0;
+                if (qs[k].y0 < y0)
+                    y0 = qs[k].y0;
+                if (qs[k].x1 > x1)
+                    x1 = qs[k].x1;
+                if (qs[k].y1 > y1)
+                    y1 = qs[k].y1;
+            }
+            if (ui_t_outside_clip(&cur, x0, y0, x1, y1))
+                break;
+            rc = ui_t_batch_for(ui, DYN_UI_TEX_ATLAS, &cur, x0, y0, x1, y1) || ui_t_glyphs(ui, qs, cnt, c->color, inv_aw, inv_ah);
             break;
-        case DYN_UI_CMD_IMAGE:
-            rc = ui_t_batch(ui, c->image, &cur) || ui_t_round_image(ui, &c->rect, c->radius, c->color);
+        }
+        case DYN_UI_CMD_IMAGE: {
+            float pad = c->radius >= 0.5f ? 1.0f : 0.0f;
+            float x0 = c->rect.x - pad, y0 = c->rect.y - pad;
+            float x1 = c->rect.x + c->rect.w + pad, y1 = c->rect.y + c->rect.h + pad;
+            if (ui_t_outside_clip(&cur, x0, y0, x1, y1))
+                break;
+            rc = ui_t_batch_for(ui, c->image, &cur, x0, y0, x1, y1) || ui_t_round_image(ui, &c->rect, c->radius, c->color);
             break;
+        }
         case DYN_UI_CMD_TRIANGLES: {
             const dyn_ui_vertex* tv = (const dyn_ui_vertex*)ui->verts.p + c->first;
             uint32_t k, base, cnt = c->count, n3 = (cnt / 3) * 3;
             dyn_ui_gvertex* g;
-            rc = ui_t_batch(ui, DYN_UI_TEX_ATLAS, &cur);
-            if (rc || !cnt)
+            float x0, y0, x1, y1;
+            if (!n3 || !(cur.w > 0 && cur.h > 0))
+                break;
+            x0 = x1 = tv[0].x;
+            y0 = y1 = tv[0].y;
+            for (k = 1; k < n3; k++) {
+                if (tv[k].x < x0)
+                    x0 = tv[k].x;
+                else if (tv[k].x > x1)
+                    x1 = tv[k].x;
+                if (tv[k].y < y0)
+                    y0 = tv[k].y;
+                else if (tv[k].y > y1)
+                    y1 = tv[k].y;
+            }
+            if (ui_t_outside_clip(&cur, x0, y0, x1, y1))
+                break;
+            rc = ui_t_batch_for(ui, DYN_UI_TEX_ATLAS, &cur, x0, y0, x1, y1);
+            if (rc)
                 break;
             g = ui_t_verts(ui, cnt, &base);
             if (!g) {
@@ -5871,6 +5968,7 @@ int dyn_ui_tessellate(dyn_ui_t* ui, const dyn_ui_gvertex** vo, size_t* nv, const
         ui->tbatch.n--;
     ui->tess_valid = 1;
     ui->tess_gen = ui->cmds_gen;
+    ui->tess_serial++;
     ui->tess_atlas_h = ui->atlas_h;
     ui->tess_w = ui->width;
     ui->tess_h = ui->height;
@@ -5881,6 +5979,11 @@ int dyn_ui_tessellate(dyn_ui_t* ui, const dyn_ui_gvertex** vo, size_t* nv, const
     *bo = ui->tbatch.p;
     *nb = ui->tbatch.n;
     return DYN_UI_OK;
+}
+
+uint64_t dyn_ui_tess_serial(const dyn_ui_t* ui)
+{
+    return ui && ui->tess_valid ? ui->tess_serial : 0;
 }
 
 void dyn_ui_stats(const dyn_ui_t* ui, dyn_ui_stats_t* s)

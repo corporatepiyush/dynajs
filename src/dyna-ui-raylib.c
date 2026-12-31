@@ -3,15 +3,31 @@
 
 #if defined(CONFIG_NATIVE_MODULES) && defined(CONFIG_UI) && defined(CONFIG_RAYLIB)
 
+#include <limits.h>
 #include <math.h>
 #include <raylib.h>
 #include <rlgl.h>
+#include <stddef.h>
 #include <string.h>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 
 #include "dyna-ui-backend.h"
 
+#if defined(__ANDROID__) || (defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
+#define DYN_RLB_TOUCH 1
+#endif
+
 #define RLB_MAX_IMAGES 4096
 #define RLB_CHUNK 3072
+
+typedef struct {
+    float x, y, u, v;
+    uint8_t r, g, b, a;
+} rlb_vtx;
+
+_Static_assert(sizeof(rlb_vtx) == 20, "rlb_vtx must be tightly packed 20-byte GPU vertex");
 
 typedef struct {
     Texture2D atlas;
@@ -21,6 +37,15 @@ typedef struct {
     uint32_t img_ver[RLB_MAX_IMAGES];
     uint8_t* conv;
     size_t conv_cap;
+    rlb_vtx* vbuf;
+    size_t vbuf_cap;
+    uint16_t* ibuf;
+    size_t ibuf_cap;
+    unsigned int vao, vbo, ebo;
+    size_t vbo_cap, ebo_cap;
+    uint64_t gpu_serial;
+    size_t gpu_nv, gpu_ni;
+    int vao_inited, vao_dirty;
     int touch_down;
     float last_x, last_y;
     int polled;
@@ -69,11 +94,11 @@ static void rlb_input(rlb* b)
 {
     dyn_ui_pointer p;
     size_t k;
-    int mods = rlb_mods(), cp;
+    int mods = -1, cp;
     char u8[8];
     memset(&p, 0, sizeof(p));
     p.time = GetTime();
-#ifdef __ANDROID__
+#ifdef DYN_RLB_TOUCH
     if (GetTouchPointCount() > 0) {
         Vector2 t = GetTouchPosition(0);
         p.x = t.x * b->density;
@@ -102,10 +127,16 @@ static void rlb_input(rlb* b)
     b->last_y = p.y;
     dyn_ui_input_pointer(b->ui, &p);
     for (k = 0; k < countof(rlb_keys); k++) {
-        if (IsKeyPressed(rlb_keys[k].rl) || IsKeyPressedRepeat(rlb_keys[k].rl))
+        if (IsKeyPressed(rlb_keys[k].rl) || IsKeyPressedRepeat(rlb_keys[k].rl)) {
+            if (mods < 0)
+                mods = rlb_mods();
             dyn_ui_input_key(b->ui, rlb_keys[k].ui, 1, mods);
-        if (IsKeyReleased(rlb_keys[k].rl))
+        }
+        if (IsKeyReleased(rlb_keys[k].rl)) {
+            if (mods < 0)
+                mods = rlb_mods();
             dyn_ui_input_key(b->ui, rlb_keys[k].ui, 0, mods);
+        }
     }
     while ((cp = GetCharPressed()) > 0) {
         int n = 0;
@@ -172,7 +203,7 @@ static int rlb_begin(void* be, JSContext* ctx, JSValueConst target, dyn_ui_t* ui
     dpi = GetWindowScaleDPI();
     view->scale = dpi.x > 0 ? dpi.x : b->density;
     memset(view->insets, 0, sizeof(view->insets));
-#ifdef __ANDROID__
+#ifdef DYN_RLB_TOUCH
     view->touch = 1;
 #else
     view->touch = 0;
@@ -226,10 +257,13 @@ static int rlb_sync_atlas(rlb* b, dyn_ui_t* ui)
     }
     {
         const uint8_t* src = a.pixels + (size_t)y0 * (size_t)a.width;
-        uint8_t* dst = b->conv;
+        uint32_t* dst32 = (uint32_t*)(void*)b->conv;
         for (i = 0; i < px; i++) {
-            dst[i * 4] = dst[i * 4 + 1] = dst[i * 4 + 2] = 255;
-            dst[i * 4 + 3] = src[i];
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+            dst32[i] = 0xFFFFFF00u | (uint32_t)src[i];
+#else
+            dst32[i] = 0x00FFFFFFu | ((uint32_t)src[i] << 24);
+#endif
         }
     }
     if (!full) {
@@ -275,6 +309,312 @@ static unsigned int rlb_image(rlb* b, dyn_ui_t* ui, uint32_t id)
     return b->img[id].id;
 }
 
+static Matrix rlb_mat_mul(Matrix l, Matrix r)
+{
+    Matrix o;
+    o.m0 = l.m0 * r.m0 + l.m1 * r.m4 + l.m2 * r.m8 + l.m3 * r.m12;
+    o.m1 = l.m0 * r.m1 + l.m1 * r.m5 + l.m2 * r.m9 + l.m3 * r.m13;
+    o.m2 = l.m0 * r.m2 + l.m1 * r.m6 + l.m2 * r.m10 + l.m3 * r.m14;
+    o.m3 = l.m0 * r.m3 + l.m1 * r.m7 + l.m2 * r.m11 + l.m3 * r.m15;
+    o.m4 = l.m4 * r.m0 + l.m5 * r.m4 + l.m6 * r.m8 + l.m7 * r.m12;
+    o.m5 = l.m4 * r.m1 + l.m5 * r.m5 + l.m6 * r.m9 + l.m7 * r.m13;
+    o.m6 = l.m4 * r.m2 + l.m5 * r.m6 + l.m6 * r.m10 + l.m7 * r.m14;
+    o.m7 = l.m4 * r.m3 + l.m5 * r.m7 + l.m6 * r.m11 + l.m7 * r.m15;
+    o.m8 = l.m8 * r.m0 + l.m9 * r.m4 + l.m10 * r.m8 + l.m11 * r.m12;
+    o.m9 = l.m8 * r.m1 + l.m9 * r.m5 + l.m10 * r.m9 + l.m11 * r.m13;
+    o.m10 = l.m8 * r.m2 + l.m9 * r.m6 + l.m10 * r.m10 + l.m11 * r.m14;
+    o.m11 = l.m8 * r.m3 + l.m9 * r.m7 + l.m10 * r.m11 + l.m11 * r.m15;
+    o.m12 = l.m12 * r.m0 + l.m13 * r.m4 + l.m14 * r.m8 + l.m15 * r.m12;
+    o.m13 = l.m12 * r.m1 + l.m13 * r.m5 + l.m14 * r.m9 + l.m15 * r.m13;
+    o.m14 = l.m12 * r.m2 + l.m13 * r.m6 + l.m14 * r.m10 + l.m15 * r.m14;
+    o.m15 = l.m12 * r.m3 + l.m13 * r.m7 + l.m14 * r.m11 + l.m15 * r.m15;
+    return o;
+}
+
+static void rlb_bind_attribs(unsigned int vbo, unsigned int ebo, int pos_loc, int uv_loc, int col_loc)
+{
+    rlEnableVertexBuffer(vbo);
+    rlEnableVertexAttribute((unsigned int)pos_loc);
+    rlSetVertexAttribute((unsigned int)pos_loc, 2, RL_FLOAT, false, (int)sizeof(rlb_vtx), (int)offsetof(rlb_vtx, x));
+    rlEnableVertexAttribute((unsigned int)uv_loc);
+    rlSetVertexAttribute((unsigned int)uv_loc, 2, RL_FLOAT, false, (int)sizeof(rlb_vtx), (int)offsetof(rlb_vtx, u));
+    rlEnableVertexAttribute((unsigned int)col_loc);
+    rlSetVertexAttribute((unsigned int)col_loc, 4, RL_UNSIGNED_BYTE, true, (int)sizeof(rlb_vtx), (int)offsetof(rlb_vtx, r));
+    rlEnableVertexBufferElement(ebo);
+}
+
+static int rlb_upload_bufs(rlb* b, const dyn_ui_gvertex* v, size_t vmin, size_t cnv, const uint32_t* idx, size_t cstart, size_t cni)
+{
+    size_t j;
+    if (cnv > 65535u || cni > (size_t)INT_MAX / sizeof(uint16_t))
+        return -1;
+    if (cnv > b->vbuf_cap) {
+        size_t nc = b->vbuf_cap ? b->vbuf_cap : 1024;
+        rlb_vtx* nb_v;
+        while (nc < cnv)
+            nc *= 2;
+        if (nc > 65535u)
+            nc = 65535u;
+        nb_v = dyn_nat_realloc(b->vbuf, nc * sizeof(rlb_vtx));
+        if (!nb_v)
+            return -1;
+        b->vbuf = nb_v;
+        b->vbuf_cap = nc;
+    }
+    if (cni > b->ibuf_cap) {
+        size_t nc = b->ibuf_cap ? b->ibuf_cap : 2048;
+        uint16_t* nb_i;
+        while (nc < cni)
+            nc *= 2;
+        nb_i = dyn_nat_realloc(b->ibuf, nc * sizeof(uint16_t));
+        if (!nb_i)
+            return -1;
+        b->ibuf = nb_i;
+        b->ibuf_cap = nc;
+    }
+    for (j = 0; j < cnv; j++) {
+        const dyn_ui_gvertex* src = &v[vmin + j];
+        uint32_t c = src->color;
+        b->vbuf[j].x = src->x;
+        b->vbuf[j].y = src->y;
+        b->vbuf[j].u = src->u;
+        b->vbuf[j].v = src->v;
+        b->vbuf[j].r = (uint8_t)(c >> 24);
+        b->vbuf[j].g = (uint8_t)(c >> 16);
+        b->vbuf[j].b = (uint8_t)(c >> 8);
+        b->vbuf[j].a = (uint8_t)c;
+    }
+    if (vmin == 0) {
+        for (j = 0; j < cni; j++)
+            b->ibuf[j] = (uint16_t)idx[cstart + j];
+    } else {
+        uint32_t base = (uint32_t)vmin;
+        for (j = 0; j < cni; j++)
+            b->ibuf[j] = (uint16_t)(idx[cstart + j] - base);
+    }
+    if (!b->vbo || cnv > b->vbo_cap) {
+        size_t nc = b->vbo_cap ? b->vbo_cap : 1024;
+        while (nc < cnv)
+            nc *= 2;
+        if (nc > 65535u)
+            nc = 65535u;
+        if (b->vbo)
+            rlUnloadVertexBuffer(b->vbo);
+        b->vbo = rlLoadVertexBuffer(NULL, (int)(nc * sizeof(rlb_vtx)), true);
+        b->vbo_cap = b->vbo ? nc : 0;
+        b->vao_dirty = 1;
+    }
+    if (!b->ebo || cni > b->ebo_cap) {
+        size_t nc = b->ebo_cap ? b->ebo_cap : 2048;
+        while (nc < cni)
+            nc *= 2;
+        if (b->ebo)
+            rlUnloadVertexBuffer(b->ebo);
+        b->ebo = rlLoadVertexBufferElement(NULL, (int)(nc * sizeof(uint16_t)), true);
+        b->ebo_cap = b->ebo ? nc : 0;
+        b->vao_dirty = 1;
+    }
+    if (!b->vbo || !b->ebo)
+        return -1;
+    rlUpdateVertexBuffer(b->vbo, b->vbuf, (int)(cnv * sizeof(rlb_vtx)), 0);
+    rlUpdateVertexBufferElements(b->ebo, b->ibuf, (int)(cni * sizeof(uint16_t)), 0);
+    rlDisableVertexBuffer();
+    rlDisableVertexBufferElement();
+    return 0;
+}
+
+// Indexed VBO+EBO GPU path (GL 3.3 and GLES 2.0 via 16-bit rlDrawVertexArrayElements).
+// Reuses GPU buffers across unchanged frames (dyn_ui_tess_serial), scales density in MVP,
+// and chunks frames exceeding 65,535 vertices via triangle-aligned vertex rebasing.
+static int rlb_draw_indexed(rlb* b, dyn_ui_t* ui, const dyn_ui_gvertex* v, size_t nv, const uint32_t* idx, size_t ni,
+    const dyn_ui_batch* bt, size_t nb, float d)
+{
+    unsigned int sh = rlGetShaderIdDefault();
+    int* locs = rlGetShaderLocsDefault();
+    int pos_loc, uv_loc, col_loc, mvp_loc, diff_loc, map_loc;
+    uint64_t tser;
+    int chunked, using_vao = 0, scissor_on = 0, scissor_valid = 0;
+    int sx = 0, sy = 0, sw = 0, shh = 0;
+    unsigned int cur_tex = 0;
+    Matrix mvp;
+    size_t i;
+    if (nv == 0 || ni == 0 || nb == 0)
+        return 1;
+    if (!sh || !locs)
+        return 0;
+    pos_loc = locs[RL_SHADER_LOC_VERTEX_POSITION];
+    uv_loc = locs[RL_SHADER_LOC_VERTEX_TEXCOORD01];
+    col_loc = locs[RL_SHADER_LOC_VERTEX_COLOR];
+    mvp_loc = locs[RL_SHADER_LOC_MATRIX_MVP];
+    diff_loc = locs[RL_SHADER_LOC_COLOR_DIFFUSE];
+    map_loc = locs[RL_SHADER_LOC_MAP_DIFFUSE];
+    if (pos_loc < 0 || uv_loc < 0 || col_loc < 0 || mvp_loc < 0)
+        return 0;
+    chunked = nv > 65535u || ni > (size_t)INT_MAX / sizeof(uint16_t);
+    if (chunked) {
+        // Pre-validate that every triangle spans < 65,535 vertices so chunking never leaves a partial frame.
+        size_t k;
+        for (i = 0; i < nb; i++) {
+            uint32_t end = bt[i].first + (bt[i].count / 3u) * 3u;
+            for (k = bt[i].first; k < end; k += 3) {
+                uint32_t i0 = idx[k], i1 = idx[k + 1], i2 = idx[k + 2];
+                uint32_t lo = i0 < i1 ? (i0 < i2 ? i0 : i2) : (i1 < i2 ? i1 : i2);
+                uint32_t hi = i0 > i1 ? (i0 > i2 ? i0 : i2) : (i1 > i2 ? i1 : i2);
+                if (hi - lo >= 65535u)
+                    return 0;
+            }
+        }
+    }
+    for (i = 0; i < nb; i++)
+        if (bt[i].texture != DYN_UI_TEX_ATLAS && bt[i].count > 0)
+            (void)rlb_image(b, ui, bt[i].texture);
+    if (!chunked) {
+        tser = dyn_ui_tess_serial(ui);
+        if (!b->vbo || !b->ebo || tser == 0 || b->gpu_serial != tser || b->gpu_nv != nv || b->gpu_ni != ni) {
+            if (rlb_upload_bufs(b, v, 0, nv, idx, 0, ni))
+                return 0;
+            b->gpu_serial = tser;
+            b->gpu_nv = nv;
+            b->gpu_ni = ni;
+        }
+    } else {
+        b->gpu_serial = 0;
+    }
+    if (!b->vao_inited) {
+        b->vao = rlLoadVertexArray();
+        b->vao_inited = 1;
+        b->vao_dirty = 1;
+    }
+    rlEnableShader(sh);
+    mvp = rlb_mat_mul(rlGetMatrixModelview(), rlGetMatrixProjection());
+    if (d != 1.0f) {
+        float inv_d = 1.0f / d;
+        mvp.m0 *= inv_d;
+        mvp.m1 *= inv_d;
+        mvp.m2 *= inv_d;
+        mvp.m3 *= inv_d;
+        mvp.m4 *= inv_d;
+        mvp.m5 *= inv_d;
+        mvp.m6 *= inv_d;
+        mvp.m7 *= inv_d;
+    }
+    rlSetUniformMatrix(mvp_loc, mvp);
+    if (diff_loc >= 0) {
+        static const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+        rlSetUniform(diff_loc, white, RL_SHADER_UNIFORM_VEC4, 1);
+    }
+    if (map_loc >= 0) {
+        int slot = 0;
+        rlSetUniform(map_loc, &slot, RL_SHADER_UNIFORM_INT, 1);
+    }
+    rlActiveTextureSlot(0);
+    if (!chunked) {
+        if (b->vao && rlEnableVertexArray(b->vao)) {
+            using_vao = 1;
+            if (b->vao_dirty) {
+                rlb_bind_attribs(b->vbo, b->ebo, pos_loc, uv_loc, col_loc);
+                b->vao_dirty = 0;
+            }
+        } else {
+            rlb_bind_attribs(b->vbo, b->ebo, pos_loc, uv_loc, col_loc);
+        }
+    }
+    for (i = 0; i < nb; i++) {
+        unsigned int tex = bt[i].texture == DYN_UI_TEX_ATLAS ? b->atlas.id
+                                                             : (bt[i].texture < RLB_MAX_IMAGES ? b->img[bt[i].texture].id : 0);
+        int cx, cy, cw, ch, full_clip;
+        if (!tex || bt[i].count == 0)
+            continue;
+        cx = (int)bt[i].clip.x;
+        cy = (int)bt[i].clip.y;
+        cw = (int)bt[i].clip.w;
+        ch = (int)bt[i].clip.h;
+        full_clip = cx <= 0 && cy <= 0 && cw >= b->fw && ch >= b->fh;
+        if (full_clip) {
+            if (scissor_on) {
+                rlDisableScissorTest();
+                scissor_on = 0;
+            }
+        } else {
+            int ry = b->fh - (int)(bt[i].clip.y + bt[i].clip.h);
+            if (!scissor_on) {
+                rlEnableScissorTest();
+                scissor_on = 1;
+            }
+            if (!scissor_valid || cx != sx || ry != sy || cw != sw || ch != shh) {
+                rlScissor(cx, ry, cw, ch);
+                sx = cx;
+                sy = ry;
+                sw = cw;
+                shh = ch;
+                scissor_valid = 1;
+            }
+        }
+        if (tex != cur_tex) {
+            rlEnableTexture(tex);
+            cur_tex = tex;
+        }
+        if (!chunked) {
+            rlDrawVertexArrayElements(0, (int)bt[i].count, (const void*)(uintptr_t)((size_t)bt[i].first * sizeof(uint16_t)));
+        } else {
+            size_t pos = bt[i].first, end = (size_t)bt[i].first + (size_t)(bt[i].count / 3u) * 3u;
+            while (pos < end) {
+                size_t cstart = pos;
+                uint32_t i0 = idx[pos], i1 = idx[pos + 1], i2 = idx[pos + 2];
+                uint32_t vmin = i0 < i1 ? (i0 < i2 ? i0 : i2) : (i1 < i2 ? i1 : i2);
+                uint32_t vmax = i0 > i1 ? (i0 > i2 ? i0 : i2) : (i1 > i2 ? i1 : i2);
+                pos += 3;
+                while (pos < end && (pos - cstart + 3) <= (size_t)INT_MAX / sizeof(uint16_t)) {
+                    uint32_t a0 = idx[pos], a1 = idx[pos + 1], a2 = idx[pos + 2];
+                    uint32_t tmin = a0 < a1 ? (a0 < a2 ? a0 : a2) : (a1 < a2 ? a1 : a2);
+                    uint32_t tmax = a0 > a1 ? (a0 > a2 ? a0 : a2) : (a1 > a2 ? a1 : a2);
+                    uint32_t nmin = tmin < vmin ? tmin : vmin;
+                    uint32_t nmax = tmax > vmax ? tmax : vmax;
+                    if (nmax - nmin >= 65535u)
+                        break;
+                    vmin = nmin;
+                    vmax = nmax;
+                    pos += 3;
+                }
+                if (rlb_upload_bufs(b, v, vmin, (size_t)(vmax - vmin) + 1u, idx, cstart, pos - cstart))
+                    break;
+                if (b->vao && rlEnableVertexArray(b->vao)) {
+                    if (b->vao_dirty) {
+                        rlb_bind_attribs(b->vbo, b->ebo, pos_loc, uv_loc, col_loc);
+                        b->vao_dirty = 0;
+                    }
+                    rlDrawVertexArrayElements(0, (int)(pos - cstart), NULL);
+                    rlDisableVertexArray();
+                } else {
+                    rlb_bind_attribs(b->vbo, b->ebo, pos_loc, uv_loc, col_loc);
+                    rlDrawVertexArrayElements(0, (int)(pos - cstart), NULL);
+                    rlDisableVertexAttribute((unsigned int)pos_loc);
+                    rlDisableVertexAttribute((unsigned int)uv_loc);
+                    rlDisableVertexAttribute((unsigned int)col_loc);
+                    rlDisableVertexBuffer();
+                    rlDisableVertexBufferElement();
+                }
+            }
+        }
+    }
+    if (scissor_on)
+        rlDisableScissorTest();
+    rlDisableTexture();
+    if (!chunked) {
+        if (using_vao) {
+            rlDisableVertexArray();
+        } else {
+            rlDisableVertexAttribute((unsigned int)pos_loc);
+            rlDisableVertexAttribute((unsigned int)uv_loc);
+            rlDisableVertexAttribute((unsigned int)col_loc);
+            rlDisableVertexBuffer();
+            rlDisableVertexBufferElement();
+        }
+    }
+    rlDisableShader();
+    return 1;
+}
+
 static int rlb_draw(void* be, JSContext* ctx, JSValueConst target, dyn_ui_t* ui, int changed, int present, uint32_t clear)
 {
     rlb* b = be;
@@ -318,31 +658,33 @@ static int rlb_draw(void* be, JSContext* ctx, JSValueConst target, dyn_ui_t* ui,
         rlSetBlendMode(RL_BLEND_CUSTOM_SEPARATE);
     }
     rlDisableBackfaceCulling();
-    for (i = 0; i < nb; i++) {
-        unsigned int tex = bt[i].texture == DYN_UI_TEX_ATLAS ? b->atlas.id : rlb_image(b, ui, bt[i].texture);
-        uint32_t k;
-        if (!tex || bt[i].count == 0)
-            continue;
-        rlDrawRenderBatchActive();
-        rlEnableScissorTest();
-        rlScissor((int)bt[i].clip.x, b->fh - (int)(bt[i].clip.y + bt[i].clip.h), (int)bt[i].clip.w, (int)bt[i].clip.h);
-        rlSetTexture(tex);
-        for (k = 0; k < bt[i].count; k += RLB_CHUNK) {
-            uint32_t e = k + RLB_CHUNK < bt[i].count ? k + RLB_CHUNK : bt[i].count, j;
-            rlCheckRenderBatchLimit((int)(e - k));
-            rlBegin(RL_TRIANGLES);
-            for (j = k; j < e; j++) {
-                const dyn_ui_gvertex* q = &v[idx[bt[i].first + j]];
-                rlColor4ub((unsigned char)(q->color >> 24), (unsigned char)(q->color >> 16), (unsigned char)(q->color >> 8), (unsigned char)q->color);
-                rlTexCoord2f(q->u, q->v);
-                rlVertex2f(q->x / d, q->y / d);
+    if (!rlb_draw_indexed(b, ui, v, nv, idx, ni, bt, nb, d)) {
+        float inv_d = 1.0f / d;
+        for (i = 0; i < nb; i++) {
+            unsigned int tex = bt[i].texture == DYN_UI_TEX_ATLAS ? b->atlas.id : rlb_image(b, ui, bt[i].texture);
+            uint32_t k;
+            if (!tex || bt[i].count == 0)
+                continue;
+            rlEnableScissorTest();
+            rlScissor((int)bt[i].clip.x, b->fh - (int)(bt[i].clip.y + bt[i].clip.h), (int)bt[i].clip.w, (int)bt[i].clip.h);
+            rlSetTexture(tex);
+            for (k = 0; k < bt[i].count; k += RLB_CHUNK) {
+                uint32_t e = k + RLB_CHUNK < bt[i].count ? k + RLB_CHUNK : bt[i].count, j;
+                rlCheckRenderBatchLimit((int)(e - k));
+                rlBegin(RL_TRIANGLES);
+                for (j = k; j < e; j++) {
+                    const dyn_ui_gvertex* q = &v[idx[bt[i].first + j]];
+                    rlColor4ub((unsigned char)(q->color >> 24), (unsigned char)(q->color >> 16), (unsigned char)(q->color >> 8), (unsigned char)q->color);
+                    rlTexCoord2f(q->u, q->v);
+                    rlVertex2f(q->x * inv_d, q->y * inv_d);
+                }
+                rlEnd();
             }
-            rlEnd();
+            rlDrawRenderBatchActive();
+            rlSetTexture(0);
         }
-        rlDrawRenderBatchActive();
-        rlSetTexture(0);
+        rlDisableScissorTest();
     }
-    rlDisableScissorTest();
     rlEnableBackfaceCulling();
     if (blend == BLEND_ALPHA)
         rlSetBlendMode(RL_BLEND_ALPHA);
@@ -350,7 +692,6 @@ static int rlb_draw(void* be, JSContext* ctx, JSValueConst target, dyn_ui_t* ui,
         EndDrawing();
         b->polled = 1;
     }
-    (void)ni;
     return 1;
 }
 
@@ -371,7 +712,15 @@ static void rlb_release(void* be, JSValueConst target)
         for (i = 0; i < RLB_MAX_IMAGES; i++)
             if (b->img[i].id)
                 UnloadTexture(b->img[i]);
+        if (b->vao)
+            rlUnloadVertexArray(b->vao);
+        if (b->vbo)
+            rlUnloadVertexBuffer(b->vbo);
+        if (b->ebo)
+            rlUnloadVertexBuffer(b->ebo);
     }
+    dyn_nat_free(b->vbuf);
+    dyn_nat_free(b->ibuf);
     dyn_nat_free(b->conv);
     dyn_nat_free(b);
 }

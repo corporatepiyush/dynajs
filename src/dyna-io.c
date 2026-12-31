@@ -28,7 +28,10 @@
 #include <sys/syscall.h>
 #endif
 #if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if !TARGET_OS_IPHONE
 #include <libproc.h>
+#endif
 #endif
 
 #define DYN_IO_MMAP_MIN (64u * 1024u)
@@ -897,7 +900,7 @@ int dyn_net_connect_blocking(const char* host, unsigned short port, long long ti
 
 int dyn_net_peer_ip(int fd, char* out, size_t out_len, int unmap_v4)
 {
-    struct sockaddr_storage ss;
+    struct sockaddr_storage ss = { 0 };
     socklen_t sl = sizeof(ss);
     const void* ap = NULL;
     int fam;
@@ -1195,8 +1198,9 @@ static int dyn_close_by_getdents(int low)
                 long fd = 0;
                 memcpy(&reclen, rec + 16, sizeof reclen);
                 if (*name >= '0' && *name <= '9') {
-                    while (*name >= '0' && *name <= '9')
+                    do {
                         fd = fd * 10 + (*name++ - '0');
+                    } while (*name >= '0' && *name <= '9');
                     if (fd >= low && fd != dfd && fd <= INT_MAX) {
                         close((int)fd);
                         closed++;

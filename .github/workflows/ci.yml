@@ -26,6 +26,9 @@ concurrency:
 #   budget exhaustion, 64 MiB preloaded/copied docdb & mmapds partition stress.
 # - C (*-switch, 1.24 GB Clang RSS): monolithic switch-interpreter ASan+UBSan compile of
 #   src/dynajs.c (tailcall counterparts still run in CI).
+# - C (OOM/interrupt sweep probes): *-isweep, *-oomsweep, *-oom, *-oom-*, test-oom-*,
+#   *-alloc-fault, *churn, *initfail* are excluded from GitHub Actions CI and run locally
+#   or on remote devboxes via `tests/ctest/run.sh` / `tests/ctest/run.sh --san`.
 # - Static: full-src codegraph (2.53 GB RSS) replaced in CI by cg-graph.js --selftest.
 # - ASan quarantine_size_mb=32: cuts ASan C-test RSS ~4.8x (e.g. 788 MB -> 164 MB)
 #   while keeping 100% of ASan/UBSan/LSan checks enabled.
@@ -33,6 +36,7 @@ env:
   CI_ASAN_OPTIONS: "quarantine_size_mb=32"
   CI_EXCLUDE_HIGH_MEM_JS: "tests/anything/test_anything_global_part12_parametric_worst_case\\.js|tests/core/test_core_builtin_json_audit_budget_2\\.js|tests/core/test_core_builtin_array_ext_pentest\\.js|tests/core/test_audit_budget_1\\.js|tests/docdb/test_docdb_standalone_engines_stress\\.js|tests/mmapds/test_mmapds_wave5_search_ast_parametric\\.js"
   CI_EXCLUDE_HIGH_MEM_CTEST: "test-bc-operands-switch|test-native-borrow-switch|test-fiber-stack-switch|test-native-interrupt-boundary-switch|test-presize-oom-switch"
+  CI_EXCLUDE_OOM_INTERRUPT_CTEST: ".*(-isweep|-oomsweep|-oom|-alloc-fault|churn)$|.*(-oom-|initfail).*|^test-oom-.*"
 
 jobs:
   plan:
@@ -573,9 +577,9 @@ jobs:
           exit "$rc"
 
   san-and-probes-linux:
-    name: ASan+UBSan & OOM/Interrupt Probes (linux)
+    name: ASan+UBSan C & JS Smoke (linux)
     needs: [plan, build-linux, test-data]
-    if: needs.plan.outputs.has_san == 'true' || needs.plan.outputs.has_probes == 'true' || needs.plan.outputs.has_asan_smoke == 'true'
+    if: needs.plan.outputs.has_san == 'true' || needs.plan.outputs.has_asan_smoke == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
@@ -618,7 +622,7 @@ jobs:
           key: ci-obj-san-v1-linux-${{ github.sha }}-${{ github.run_id }}
           fail-on-cache-miss: true
 
-      - name: Run ASan+UBSan C targets, OOM/interrupt probes, and ASan JS smoke
+      - name: Run ASan+UBSan C targets and ASan JS smoke
         shell: bash
         env:
           DYNA_COMPAT_ONLY: "1"
@@ -647,23 +651,17 @@ jobs:
             done
           }
 
-          echo "=== 1. SAN_TARGETS under tests/ctest/run.sh --san ==="
-          mapfile -t SAN_LIST < <(grep . .ci-plan/san_targets.txt || true)
+          echo "=== 1. SAN_TARGETS under tests/ctest/run.sh --san (OOM/interrupt probes excluded in CI) ==="
+          mapfile -t SAN_LIST < <(grep -vxE "$CI_EXCLUDE_HIGH_MEM_CTEST" .ci-plan/san_targets.txt | grep -vxE "$CI_EXCLUDE_OOM_INTERRUPT_CTEST" | grep . || true)
           if [ "${#SAN_LIST[@]}" -gt 0 ]; then
             P="$NCPU" tests/ctest/run.sh --san "${SAN_LIST[@]}" || { dump_fail_logs; exit 1; }
           else
             echo "0 SAN_TARGETS affected (scoped run)."
           fi
 
-          echo "=== 2. OOM & interrupt sweep probes ==="
-          mapfile -t PROBE_LIST < <(grep -vxE "$CI_EXCLUDE_HIGH_MEM_CTEST" .ci-plan/probe_targets.txt | grep . || true)
-          if [ "${#PROBE_LIST[@]}" -gt 0 ]; then
-            P="$NCPU" tests/ctest/run.sh "${PROBE_LIST[@]}" || { dump_fail_logs; exit 1; }
-          else
-            echo "0 OOM/interrupt probes affected (scoped run)."
-          fi
+          echo "=== OOM & interrupt sweep probes: skipped in CI (run locally/remotely via tests/ctest/run.sh) ==="
 
-          echo "=== 3. ASan+UBSan JS smoke ==="
+          echo "=== 2. ASan+UBSan JS smoke ==="
           if [ "$PLAN_MODE" = "full" ]; then
             MODS="$(find tests -mindepth 2 -maxdepth 2 -name 'test_*.js' | cut -d/ -f2 | sort -u | grep -vxE 'lib|ctest|ref|corpus|interop|blackbox|agent|sdl|ui|raylib|uring' | paste -sd, -)"
           else
@@ -829,7 +827,9 @@ jobs:
   # ---------------------------------------------------------------------------
   macos-full-gate:
     name: Full Gate (macos arm64)
-    needs: [plan, test-data]
+    # Wait for build-linux (~8-10m) so iOS Simulator finishes and releases macos-15
+    # before this job enters the macOS queue, and avoid burning macOS runners if Linux build fails.
+    needs: [plan, test-data, build-linux]
     if: needs.plan.outputs.run_build == 'true'
     runs-on: macos-15
     timeout-minutes: 180
@@ -984,8 +984,8 @@ jobs:
           fi
           rm -rf .obj-gcc
 
-      - name: 8. ASan+UBSan C targets, OOM/interrupt probes, & ASan JS smoke
-        if: needs.plan.outputs.has_san == 'true' || needs.plan.outputs.has_probes == 'true' || needs.plan.outputs.has_asan_smoke == 'true'
+      - name: 8. ASan+UBSan C targets & ASan JS smoke
+        if: needs.plan.outputs.has_san == 'true' || needs.plan.outputs.has_asan_smoke == 'true'
         shell: bash
         env:
           DYNA_COMPAT_ONLY: "1"
@@ -1008,23 +1008,17 @@ jobs:
             done
           }
 
-          echo "=== 1. SAN_TARGETS under tests/ctest/run.sh --san ==="
-          mapfile -t SAN_LIST < <(grep . .ci-plan/san_targets.txt || true)
+          echo "=== 1. SAN_TARGETS under tests/ctest/run.sh --san (OOM/interrupt probes excluded in CI) ==="
+          mapfile -t SAN_LIST < <(grep -vxE "$CI_EXCLUDE_HIGH_MEM_CTEST" .ci-plan/san_targets.txt | grep -vxE "$CI_EXCLUDE_OOM_INTERRUPT_CTEST" | grep . || true)
           if [ "${#SAN_LIST[@]}" -gt 0 ]; then
             P="$NCPU" tests/ctest/run.sh --san "${SAN_LIST[@]}" || { dump_fail_logs; exit 1; }
           else
             echo "0 SAN_TARGETS affected (scoped run)."
           fi
 
-          echo "=== 2. OOM & interrupt sweep probes ==="
-          mapfile -t PROBE_LIST < <(grep -vxE "$CI_EXCLUDE_HIGH_MEM_CTEST" .ci-plan/probe_targets.txt | grep . || true)
-          if [ "${#PROBE_LIST[@]}" -gt 0 ]; then
-            P="$NCPU" tests/ctest/run.sh "${PROBE_LIST[@]}" || { dump_fail_logs; exit 1; }
-          else
-            echo "0 OOM/interrupt probes affected (scoped run)."
-          fi
+          echo "=== OOM & interrupt sweep probes: skipped in CI (run locally/remotely via tests/ctest/run.sh) ==="
 
-          echo "=== 3. ASan+UBSan JS smoke ==="
+          echo "=== 2. ASan+UBSan JS smoke ==="
           if [ "$PLAN_MODE" = "full" ]; then
             MODS="$(find tests -mindepth 2 -maxdepth 2 -name 'test_*.js' | cut -d/ -f2 | sort -u | grep -vxE 'lib|ctest|ref|corpus|interop|blackbox|agent|sdl|ui|raylib|uring' | paste -sd, -)"
           else
@@ -1148,7 +1142,7 @@ jobs:
             if [ "$RUN_URING" = "true" ]; then check_ok linux-uring; fi
             if [ "$HAS_JS" = "true" ]; then check_ok js-tests-linux; fi
             if [ "$HAS_CTEST" = "true" ]; then check_ok c-tests-linux; fi
-            if [ "$HAS_SAN" = "true" ] || [ "$HAS_PROBES" = "true" ] || [ "$HAS_ASAN_SMOKE" = "true" ]; then
+            if [ "$HAS_SAN" = "true" ] || [ "$HAS_ASAN_SMOKE" = "true" ]; then
               check_ok san-and-probes-linux
             fi
           fi

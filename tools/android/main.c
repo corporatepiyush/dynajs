@@ -51,7 +51,7 @@ int main(int argc, char** argv)
         dup2(fd, 2);
         close(fd);
     }
-    setvbuf(stdout, NULL, _IOLBF, 0);
+    setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
     if (dyn_android_extract("dynajs-app.js", dir, "app.js", script, sizeof(script))) {
         fprintf(stderr, "dynajs: the dynajs-app.js asset could not be copied to %s: %s\n", dir, SDL_GetError());
@@ -59,5 +59,5 @@ int main(int argc, char** argv)
     }
     if (chdir(dir) != 0)
         return 1;
-    return dyn_cli_main(4, args);
+    return dyn_cli_main(3, args);
 }

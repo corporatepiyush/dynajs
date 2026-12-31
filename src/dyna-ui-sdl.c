@@ -34,6 +34,8 @@ typedef struct {
     size_t conv_cap;
     SDL_FColor* vc;
     size_t vcap;
+    uint64_t vc_serial;
+    size_t vc_n;
     uint32_t buttons;
     int touch_down;
     SDL_FingerID finger;
@@ -437,10 +439,13 @@ static int sdlb_sync_atlas(sdlb* b, dyn_ui_t* ui)
     }
     {
         const uint8_t* src = a.pixels + (size_t)y0 * (size_t)a.width;
-        uint8_t* dst = b->conv;
+        uint32_t* dst32 = (uint32_t*)(void*)b->conv;
         for (i = 0; i < px; i++) {
-            dst[i * 4] = dst[i * 4 + 1] = dst[i * 4 + 2] = 255;
-            dst[i * 4 + 3] = src[i];
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+            dst32[i] = 0xFFFFFF00u | (uint32_t)src[i];
+#else
+            dst32[i] = 0x00FFFFFFu | ((uint32_t)src[i] << 24);
+#endif
         }
     }
     if (full) {
@@ -491,11 +496,12 @@ static int sdlb_draw(void* be, JSContext* ctx, JSValueConst target, dyn_ui_t* ui
     const uint32_t* idx;
     const dyn_ui_batch* bt;
     size_t nv, ni, nb, i;
+    uint64_t tser;
     dyn_ui_rect caret;
     float sx = 1, sy = 1;
-    SDL_Rect vp, cl;
+    SDL_Rect vp, cl, cur_clip = { 0, 0, 0, 0 };
     bool had_clip;
-    int ow = 0, oh = 0;
+    int ow = 0, oh = 0, cur_clip_on = -1;
     if (sdlb_resolve(b, ctx, target))
         return -1;
     if (dyn_ui_text_input(ui, &caret)) {
@@ -532,8 +538,10 @@ static int sdlb_draw(void* be, JSContext* ctx, JSValueConst target, dyn_ui_t* ui
         }
         b->vc = nvc;
         b->vcap = nv;
+        b->vc_serial = 0;
     }
-    {
+    tser = dyn_ui_tess_serial(ui);
+    if (nv > 0 && (tser == 0 || b->vc_serial != tser || b->vc_n != nv)) {
         static const float inv255 = 1.0f / 255.0f;
         SDL_FColor* vc = b->vc;
         for (i = 0; i < nv; i++) {
@@ -543,6 +551,8 @@ static int sdlb_draw(void* be, JSContext* ctx, JSValueConst target, dyn_ui_t* ui
             vc[i].b = (float)((c >> 8) & 0xFFu) * inv255;
             vc[i].a = (float)(c & 0xFFu) * inv255;
         }
+        b->vc_serial = tser;
+        b->vc_n = nv;
     }
     SDL_GetRenderScale(b->r, &sx, &sy);
     SDL_GetRenderViewport(b->r, &vp);
@@ -555,21 +565,30 @@ static int sdlb_draw(void* be, JSContext* ctx, JSValueConst target, dyn_ui_t* ui
     if (present) {
         SDL_SetRenderDrawColor(b->r, (Uint8)(clear >> 24), (Uint8)(clear >> 16), (Uint8)(clear >> 8), (Uint8)clear);
         SDL_SetRenderClipRect(b->r, NULL);
+        cur_clip_on = 0;
         SDL_RenderClear(b->r);
     }
     for (i = 0; i < nb; i++) {
         SDL_Rect r;
         SDL_Texture* t = bt[i].texture == DYN_UI_TEX_ATLAS ? b->atlas : sdlb_image(b, ui, bt[i].texture);
+        int full_clip;
+        if (!t || bt[i].count == 0)
+            continue;
         r.x = (int)bt[i].clip.x;
         r.y = (int)bt[i].clip.y;
         r.w = (int)bt[i].clip.w;
         r.h = (int)bt[i].clip.h;
-        if (!t || bt[i].count == 0)
-            continue;
-        if (r.x <= 0 && r.y <= 0 && r.w >= ow && r.h >= oh)
-            SDL_SetRenderClipRect(b->r, NULL);
-        else
+        full_clip = r.x <= 0 && r.y <= 0 && r.w >= ow && r.h >= oh;
+        if (full_clip) {
+            if (cur_clip_on != 0) {
+                SDL_SetRenderClipRect(b->r, NULL);
+                cur_clip_on = 0;
+            }
+        } else if (cur_clip_on != 1 || r.x != cur_clip.x || r.y != cur_clip.y || r.w != cur_clip.w || r.h != cur_clip.h) {
             SDL_SetRenderClipRect(b->r, &r);
+            cur_clip = r;
+            cur_clip_on = 1;
+        }
         SDL_RenderGeometryRaw(b->r, t, &v[0].x, (int)sizeof(*v), b->vc, (int)sizeof(*b->vc), &v[0].u, (int)sizeof(*v), (int)nv, idx + bt[i].first, (int)bt[i].count,
             (int)sizeof(*idx));
     }

@@ -12,6 +12,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #ifdef __APPLE__
+#include <TargetConditionals.h>
 extern int _NSGetExecutablePath(char* buf, uint32_t* size);
 #endif
 
@@ -951,7 +952,7 @@ static int compile_has_await(const char* buf, size_t len)
     return 0;
 }
 
-#ifdef __APPLE__
+#if defined(__APPLE__) && !(defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
 static int codesign_adhoc(const char* path, char* err, size_t err_cap)
 {
     pid_t pid;
@@ -1079,7 +1080,7 @@ static int write_standalone_binary(const char* self_exe, const char* out_path,
     close(in_fd);
     in_fd = -1;
 
-#ifdef __APPLE__
+#if defined(__APPLE__) && !(defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
     if (close(out_fd) < 0) {
         out_fd = -1;
         snprintf(err, err_cap, "failed closing '%s'", tmp_path);

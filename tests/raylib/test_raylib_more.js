@@ -7,6 +7,7 @@
 import { sections as __kitSections } from "../lib/kit.js";
 const __kitS = __kitSections("test_raylib_more");
 import { Frame, assertFrame, countColour } from "../lib/screen.js";
+import * as sys from "dyna:sys";
 
 let pass = 0, fail = 0;
 function ok(c, m) { if (c) pass++; else { fail++; print("FAIL: " + m); } }
@@ -238,7 +239,11 @@ else {
 
         const saved = rl.getClipboardText();
         rl.setClipboardText("dyna raylib é中");
-        ok(rl.getClipboardText() === "dyna raylib é中", "the clipboard round-trips UTF-8 text");
+        const gotClip = rl.getClipboardText();
+        if (sys.getEnv("WAYLAND_DISPLAY") && !gotClip)
+            print("  skip  clipboard round-trip (Wayland requires a focused surface to own the clipboard)");
+        else
+            ok(gotClip === "dyna raylib é中", "the clipboard round-trips UTF-8 text");
         rl.setClipboardText(saved);
         refuses(() => rl.setClipboardText("a\ud800"), TypeError, /lone surrogate/, "clipboard text with a lone surrogate is refused");
 
@@ -248,6 +253,11 @@ else {
         const tp = { width: 40, height: 12, pixels: ti.pixels() };
         const ink = countColour(tp, 0, 0, 40, 12, WHITE);
         ok(ink > 10 && countColour(tp, 20, 0, 20, 12, WHITE) === 0, "Image#drawText inks the start of the image only (" + ink + " pixels)");
+        for (const fs of [1, 2, 5, 9]) {
+            ti.clear(C(BG));
+            ti.drawText(".i!a", 1, 1, fs, C(WHITE));
+        }
+        ok(countColour({ width: 40, height: 12, pixels: ti.pixels() }, 0, 0, 40, 12, WHITE) > 0, "Image#drawText below baseSize (1..9 px, narrow glyphs) draws safely without SIGFPE");
         refuses(() => ti.drawText(5, 0, 0, 10, 0xff), TypeError, /text string/, "Image#drawText needs a string");
 
         const p3 = rl.worldToScreen(0, 0, 0, { position: { x: 0, y: 0, z: 10 }, target: { x: 0, y: 0, z: 0 } });

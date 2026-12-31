@@ -122,7 +122,7 @@ function form(u, rec) {
         u.progress(Math.min(1, (f.days * f.hours) / 60));
     } else summary(u);
     if (state.tried) for (const p of problems(state.step)) u.text("• " + p, { color: 0xe06c75ff });
-    u.row(() => {
+    u.row({ width: "grow" }, () => {
         if (state.step > 0 && u.button("Back")) {
             state.step--;
             state.tried = false;
@@ -160,7 +160,7 @@ function summary(u) {
             ["Language", LANGS[f.lang]],
             ["Week", `${f.days} × ${f.hours} h`],
         ])
-            u.row(() => {
+            u.row({ width: "grow" }, () => {
                 u.text(k, { color: 0x9aa0a6ff });
                 u.spacer();
                 u.label(v);

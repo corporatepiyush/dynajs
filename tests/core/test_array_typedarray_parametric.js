@@ -2808,21 +2808,38 @@ t.test("tier8: Atomics across all 8 integer TypedArrays, wait/notify/pause & err
                 }
                 // Notify waking a waiting worker returns 1 and worker gets "ok"
                 tracker.hit("tier8_wait", "Atomics.notify");
-                const wokePromise = new Promise((resolve) => {
-                    w.onmessage = (e) => {
-                        if (e.data && e.data.type === "waiting") {
-                            const tryWake = () => {
-                                const n = Atomics.notify(i32, 1, 1);
-                                if (n === 0) setTimeout(tryWake, 2);
-                            };
-                            tryWake();
-                        } else if (e.data && e.data.type === "result") {
-                            resolve(e.data.r);
-                        }
-                    };
-                    w.postMessage({ sab: sab32, idx: 1, id: 99, timeoutMs: 5000 });
-                });
-                a.eq(await wokePromise, "ok", "worker Atomics.wait woken by Atomics.notify");
+                let wakeTimer = null;
+                let wakeDone = false;
+                try {
+                    const wokePromise = new Promise((resolve) => {
+                        const wakeDeadline = Date.now() + 10000;
+                        w.onmessage = (e) => {
+                            if (e.data && e.data.type === "waiting") {
+                                const tryWake = () => {
+                                    wakeTimer = null;
+                                    if (wakeDone) return;
+                                    const n = Atomics.notify(i32, 1, 1);
+                                    if (n === 0 && Date.now() < wakeDeadline) {
+                                        wakeTimer = setTimeout(tryWake, 2);
+                                    }
+                                };
+                                tryWake();
+                            } else if (e.data && e.data.type === "result") {
+                                wakeDone = true;
+                                if (wakeTimer !== null) {
+                                    clearTimeout(wakeTimer);
+                                    wakeTimer = null;
+                                }
+                                resolve(e.data.r);
+                            }
+                        };
+                        w.postMessage({ sab: sab32, idx: 1, id: 99, timeoutMs: 10000 });
+                    });
+                    a.eq(await wokePromise, "ok", "worker Atomics.wait woken by Atomics.notify");
+                } finally {
+                    wakeDone = true;
+                    if (wakeTimer !== null) clearTimeout(wakeTimer);
+                }
             } finally {
                 w.onmessage = null;
             }

@@ -105,6 +105,60 @@ if (sdl) {
     a.frame(field);
     ok(name === "", `typed text without focus goes nowhere (${JSON.stringify(name)})`);
 
+    // Multi-batch clipped scroll boxes + dynamic image texture + cached-frame reuse (present: false).
+    {
+        const imgPx = new Uint8Array(8 * 8 * 4);
+        for (let i = 0; i < imgPx.length; i += 4) { imgPx[i] = 40; imgPx[i + 1] = 200; imgPx[i + 2] = 90; imgPx[i + 3] = 255; }
+        const idA = a.addImage(imgPx, 8, 8), idB = b.addImage(imgPx, 8, 8);
+        const multi = (id) => (u) => {
+            u.row({ gap: 4 }, () => {
+                for (let k = 0; k < 4; k++) {
+                    u.box({ id: "sc" + k, width: 52, height: 48, scroll: true, border: 0x5577aaff, padding: 2 }, () => {
+                        u.label("C" + k);
+                        u.image(id, 8, 8);
+                    });
+                }
+            });
+        };
+        a.theme({ radius: 0 }); b.theme({ radius: 0 });
+        a.frame(multi(idA)); b.frame(multi(idB));
+        let g1 = r.readPixels(), r1 = compare(g1.pixels, b.pixels(), g1.width, g1.height, 0);
+        ok(r1.exact === r1.total, `SDL multi-batch clip + image matches in-memory frame (${r1.exact}/${r1.total})`);
+        // Second identical frame exercises cached vertex-color reuse (changed == 0, present: false).
+        a.frame(multi(idA)); b.frame(multi(idB));
+        let g2 = r.readPixels(), r2 = compare(g2.pixels, b.pixels(), g2.width, g2.height, 0);
+        ok(r2.exact === r2.total, `SDL cached-geometry static redraw matches in-memory frame (${r2.exact}/${r2.total})`);
+        for (let i = 0; i < imgPx.length; i += 4) { imgPx[i] = 220; imgPx[i + 1] = 60; imgPx[i + 2] = 40; imgPx[i + 3] = 255; }
+        a.updateImage(idA, imgPx); b.updateImage(idB, imgPx);
+        a.frame(multi(idA)); b.frame(multi(idB));
+        let g3 = r.readPixels(), r3 = compare(g3.pixels, b.pixels(), g3.width, g3.height, 0);
+        ok(r3.exact === r3.total, `SDL updated image texture redraw matches in-memory frame (${r3.exact}/${r3.total})`);
+        const overflowClip = (u) => {
+            u.box({ id: "sovclip", width: 80, height: 34, scroll: true, border: 0x446699ff, padding: 2 }, () => {
+                u.label("A_VERY_LONG_LINE_THAT_MUST_BE_CLIPPED_EXACTLY_BY_SCISSOR");
+                u.label("SECOND_LINE_PARTIALLY_VISIBLE");
+                u.label("THIRD_LINE_COMPLETELY_OUTSIDE_CLIP_RECT");
+                u.label("FOURTH_LINE_COMPLETELY_OUTSIDE_CLIP_RECT");
+            });
+        };
+        a.frame(overflowClip); b.frame(overflowClip);
+        {
+            const g4 = r.readPixels(), ref4 = b.pixels();
+            let clipErr = 0, leakErr = 0;
+            for (let y = 0; y < g4.height; y++)
+                for (let x = 0; x < g4.width; x++) {
+                    const i = (y * g4.width + x) * 4;
+                    const diff = g4.pixels[i] !== ref4[i] || g4.pixels[i + 1] !== ref4[i + 1] || g4.pixels[i + 2] !== ref4[i + 2] || g4.pixels[i + 3] !== ref4[i + 3];
+                    if (diff) {
+                        if (x < 68 * a.scale && y < 26 * a.scale) clipErr++;
+                        if (x > 92 * a.scale || y > 48 * a.scale) leakErr++;
+                    }
+                }
+            ok(clipErr === 0 && leakErr === 0, `SDL overflowing scroll clip + off-clip culling is pixel-exact in content and exterior (clipErr=${clipErr}, leakErr=${leakErr})`);
+        }
+        a.removeImage(idA); b.removeImage(idB);
+    }
+
     win.setSize(300, 200);
     sdl.pollEvents();
     a.frame(scene);
@@ -144,6 +198,76 @@ if (rl) {
         res = compare(g.pixels, b.pixels(), g.width, g.height, 2);
         ok(res.interiorOk && res.exact > 0.9 * res.total,
             `raylib, rounded geometry inside rl.frame(): interiors within 2 per channel, differences on anti-aliased edges only (${res.exact}/${res.total} exact, worst interior ${res.worstInterior} at ${res.at})`);
+        // Multi-batch clipped scroll boxes + dynamic image texture + cached indexed VBO/EBO reuse + VBO growth.
+        {
+            const imgPx = new Uint8Array(8 * 8 * 4);
+            for (let i = 0; i < imgPx.length; i += 4) { imgPx[i] = 40; imgPx[i + 1] = 200; imgPx[i + 2] = 90; imgPx[i + 3] = 255; }
+            const idA = a.addImage(imgPx, 8, 8), idB = b.addImage(imgPx, 8, 8);
+            const multi = (id) => (u) => {
+                u.row({ gap: 4 }, () => {
+                    for (let k = 0; k < 4; k++) {
+                        u.box({ id: "rsc" + k, width: 52, height: 48, scroll: true, border: 0x5577aaff, padding: 2 }, () => {
+                            u.label("C" + k);
+                            u.image(id, 8, 8);
+                        });
+                    }
+                });
+            };
+            a.theme({ radius: 0 }); b.theme({ radius: 0 });
+            rt.draw(() => { rl.clearBackground(0); a.frame(multi(idA)); });
+            b.frame(multi(idB));
+            g = rt.readPixels(); res = compare(g.pixels, b.pixels(), g.width, g.height, 0);
+            ok(res.exact === res.total, `raylib multi-batch clip + image matches in-memory frame (${res.exact}/${res.total})`);
+            // Second identical frame exercises cached GPU VBO/EBO reuse without re-upload.
+            rt.draw(() => { rl.clearBackground(0); a.frame(multi(idA)); });
+            b.frame(multi(idB));
+            g = rt.readPixels(); res = compare(g.pixels, b.pixels(), g.width, g.height, 0);
+            ok(res.exact === res.total, `raylib cached VBO/EBO static redraw matches in-memory frame (${res.exact}/${res.total})`);
+            for (let i = 0; i < imgPx.length; i += 4) { imgPx[i] = 220; imgPx[i + 1] = 60; imgPx[i + 2] = 40; imgPx[i + 3] = 255; }
+            a.updateImage(idA, imgPx); b.updateImage(idB, imgPx);
+            rt.draw(() => { rl.clearBackground(0); a.frame(multi(idA)); });
+            b.frame(multi(idB));
+            g = rt.readPixels(); res = compare(g.pixels, b.pixels(), g.width, g.height, 0);
+            ok(res.exact === res.total, `raylib updated image texture redraw matches in-memory frame (${res.exact}/${res.total})`);
+            // Large non-overflowing scene (>1024 verts, >2048 indices) exercises dynamic VBO/EBO growth and VAO rebind.
+            const big = (u) => {
+                for (let row = 0; row < 6; row++)
+                    u.label(`R${row}:ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz`);
+            };
+            rt.draw(() => { rl.clearBackground(0); a.frame(big); });
+            b.frame(big);
+            g = rt.readPixels(); res = compare(g.pixels, b.pixels(), g.width, g.height, 0);
+            ok(res.exact === res.total, `raylib VBO/EBO dynamic buffer growth (>1024 verts) matches in-memory frame (${res.exact}/${res.total})`);
+            // Overflowing clipped scroll container + off-clip child verifies scissor-batch elision preserves exact clipping.
+            const overflowClip = (u) => {
+                u.box({ id: "ovclip", width: 80, height: 34, scroll: true, border: 0x446699ff, padding: 2 }, () => {
+                    u.label("A_VERY_LONG_LINE_THAT_MUST_BE_CLIPPED_EXACTLY_BY_SCISSOR");
+                    u.label("SECOND_LINE_PARTIALLY_VISIBLE");
+                    u.label("THIRD_LINE_COMPLETELY_OUTSIDE_CLIP_RECT");
+                    u.label("FOURTH_LINE_COMPLETELY_OUTSIDE_CLIP_RECT");
+                });
+            };
+            rt.draw(() => { rl.clearBackground(0); a.frame(overflowClip); });
+            b.frame(overflowClip);
+            g = rt.readPixels(); res = compare(g.pixels, b.pixels(), g.width, g.height, 2);
+            ok(res.interiorOk && res.exact > 0.95 * res.total,
+                `raylib overflowing scroll clip + off-clip culling matches in-memory frame (${res.exact}/${res.total} exact, worst interior ${res.worstInterior})`);
+            // >65,535 vertices exercises chunked 16-bit indexed VBO/EBO vertex rebasing.
+            const over65k = (u) => {
+                for (let k = 0; k < 310; k++) {
+                    const slot = k % 24;
+                    const x = 4 + (slot % 8) * 28, y = 4 + Math.floor(slot / 8) * 28;
+                    u.box({ float: "screen", x, y, width: 22, height: 22, radius: 10, fill: 0x33aa77ff, border: 0x115533ff, borderWidth: 1 }, () => {});
+                }
+            };
+            rt.draw(() => { rl.clearBackground(0); a.frame(over65k); });
+            b.frame(over65k);
+            const g65 = a.geometry();
+            g = rt.readPixels(); res = compare(g.pixels, b.pixels(), g.width, g.height, 2);
+            ok(g65.vertices.length / 8 > 65535 && res.interiorOk && res.exact > 0.85 * res.total,
+                `raylib >65535-vertex chunked 16-bit indexed draw (${g65.vertices.length / 8} verts) matches in-memory frame (${res.exact}/${res.total} exact, worst interior ${res.worstInterior})`);
+            a.removeImage(idA); b.removeImage(idB);
+        }
         const red = () => { const p = rt.readPixels().pixels; let n = 0; for (let i = 0; i < p.length; i += 4) if (p[i] === 255 && p[i + 3] === 255) n++; return n; };
         rt.draw(() => { rl.clearBackground(0); a.frame(square); rl.drawTriangle(10, 10, 10, 30, 30, 10, 0xff0000ff); });
         const front = red();

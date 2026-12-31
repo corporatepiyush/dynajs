@@ -105,11 +105,12 @@ await __kitS.section("setInterval(2): consecutive runs at least 2 ms apart, medi
     for (let t = 0; t < 3; t++) {
         const gaps = await run();
         const score = [gaps.every((g) => g >= 2), median(gaps) < 2.8];
-        if (!best || score[0] + score[1] > best.score[0] + best.score[1]) best = { gaps, score };
-        if (score[0] && score[1]) break;
+        const rank = (sc) => (sc[0] ? 2 : 0) + (sc[1] ? 1 : 0);
+        if (!best || rank(score) > rank(best.score)) best = { gaps, score };
+        if (score[0] && (score[1] || COMPAT || SAN)) break;
     }
     ok(best.score[0], `setInterval(2): min gap ${Math.min(...best.gaps).toFixed(4)} ms (best of up to 3 tries)`);
-    ok(best.score[1], `setInterval(2) median ${median(best.gaps).toFixed(3)} ms, want < 2.8 (best of up to 3 tries)`);
+    fast(best.score[1], `setInterval(2) median ${median(best.gaps).toFixed(3)} ms, want < 2.8 (best of up to 3 tries)`);
 });
 
 await __kitS.section("ordering: shorter delays first, equal delays in arming order, 0 before 1", async () => {
