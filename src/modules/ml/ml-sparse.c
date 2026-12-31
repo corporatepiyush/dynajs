@@ -182,63 +182,170 @@ JSValue dyn_csr_ctor(JSContext* ctx, JSValueConst new_target,
     return dyn_res_wrap(ctx, new_target, dyn_csr_class_id, s, dyn_csr_dispose);
 }
 
+typedef struct {
+    const double* data;
+    size_t rows, cols;
+    size_t* ptr;
+    double* val;
+    uint32_t* col;
+    int bad_part[64];
+} csr_dense_par_t;
+
+static void csr_count_worker(void* arg, unsigned worker, unsigned nworkers,
+    mlk_par_ctx_t* bar)
+{
+    csr_dense_par_t* p = (csr_dense_par_t*)arg;
+    size_t rows = p->rows, cols = p->cols;
+    size_t i0 = (rows * (size_t)worker) / (size_t)nworkers;
+    size_t i1 = (rows * (size_t)(worker + 1u)) / (size_t)nworkers;
+    size_t i, j;
+    int bad = 0;
+    (void)bar;
+
+    for (i = i0; i < i1; i++) {
+        const double* r = p->data + i * cols;
+        size_t cnt = 0;
+        for (j = 0; j < cols; j++) {
+            uint64_t u;
+            double v = r[j];
+            memcpy(&u, &v, 8);
+            if ((u & UINT64_C(0x7ff0000000000000)) == UINT64_C(0x7ff0000000000000)) {
+                bad = 1;
+                break;
+            }
+            if (v != 0.0)
+                cnt++;
+        }
+        p->ptr[i + 1u] = cnt;
+        if (bad)
+            break;
+    }
+    p->bad_part[worker] = bad;
+}
+
+static void csr_fill_worker(void* arg, unsigned worker, unsigned nworkers,
+    mlk_par_ctx_t* bar)
+{
+    csr_dense_par_t* p = (csr_dense_par_t*)arg;
+    size_t rows = p->rows, cols = p->cols;
+    size_t i0 = (rows * (size_t)worker) / (size_t)nworkers;
+    size_t i1 = (rows * (size_t)(worker + 1u)) / (size_t)nworkers;
+    size_t i, j;
+    (void)bar;
+
+    for (i = i0; i < i1; i++) {
+        const double* r = p->data + i * cols;
+        size_t at = p->ptr[i];
+        for (j = 0; j < cols; j++) {
+            double v = r[j];
+            if (v != 0.0) {
+                p->val[at] = v;
+                p->col[at] = (uint32_t)j;
+                at++;
+            }
+        }
+    }
+}
+
 JSValue dyn_csr_from_dense(JSContext* ctx, JSValueConst this_val,
     int argc, JSValueConst* argv)
 {
     dyn_matrix_t mx = { 0 };
     dyn_csr_t* s;
-    size_t i, j, nnz = 0, at = 0;
+    size_t i, j, nnz = 0;
+    csr_dense_par_t cp;
+    unsigned nw, tw;
+    int bad = 0;
     JSValueConst rows_arg = argc > 1 ? argv[1] : JS_UNDEFINED;
     JSValueConst cols_arg = argc > 2 ? argv[2] : JS_UNDEFINED;
 
     (void)this_val;
     if (dyn_ml_ingest_X(ctx, argv[0], rows_arg, cols_arg, &mx))
         return JS_EXCEPTION;
-    dyn_fiber_offload();
-    for (i = 0; i < mx.rows; i++) {
-        for (j = 0; j < mx.cols; j++) {
-            double v = mx.data[i * mx.cols + j];
-            if (!isfinite(v)) {
-                dyn_matrix_free(&mx);
-                return JS_ThrowRangeError(ctx,
-                    "ml.CSR: fromDense keeps finite values only; X[%u][%u] is %s",
-                    (unsigned)i, (unsigned)j,
-                    isnan(v) ? "NaN" : "infinite");
-            }
-            if (v != 0.0)
-                nnz++;
-        }
-    }
     s = (dyn_csr_t*)calloc(1, sizeof(*s));
     if (!s) {
         dyn_matrix_free(&mx);
         return JS_ThrowOutOfMemory(ctx);
+    }
+    s->ptr = (size_t*)malloc((mx.rows + 1u) * sizeof(size_t));
+    if (!s->ptr) {
+        dyn_matrix_free(&mx);
+        dyn_csr_dispose(s);
+        return JS_ThrowOutOfMemory(ctx);
+    }
+    dyn_fiber_offload();
+
+    s->ptr[0] = 0;
+    cp.data = mx.data;
+    cp.rows = mx.rows;
+    cp.cols = mx.cols;
+    cp.ptr = s->ptr;
+    cp.val = NULL;
+    cp.col = NULL;
+    nw = (mx.rows * mx.cols >= 131072u && mx.rows >= 8u)
+        ? mlk_par_plan(mx.rows, 4u, 16u)
+        : 1u;
+    if (nw > 16u)
+        nw = 16u;
+    nw = mlk_par_run(nw, csr_count_worker, &cp);
+    for (tw = 0u; tw < nw; tw++)
+        bad |= cp.bad_part[tw];
+    if (bad) {
+        for (i = 0; i < mx.rows; i++) {
+            for (j = 0; j < mx.cols; j++) {
+                double v = mx.data[i * mx.cols + j];
+                if (!isfinite(v)) {
+                    dyn_matrix_free(&mx);
+                    dyn_csr_dispose(s);
+                    return JS_ThrowRangeError(ctx,
+                        "ml.CSR: fromDense keeps finite values only; X[%u][%u] is %s",
+                        (unsigned)i, (unsigned)j,
+                        isnan(v) ? "NaN" : "infinite");
+                }
+            }
+        }
+    }
+    for (i = 0; i < mx.rows; i++) {
+        nnz += s->ptr[i + 1u];
+        s->ptr[i + 1u] = nnz;
     }
     s->rows = mx.rows;
     s->cols = mx.cols;
     s->nnz = nnz;
     s->val = (double*)malloc((nnz ? nnz : 1) * sizeof(double));
     s->col = (uint32_t*)malloc((nnz ? nnz : 1) * sizeof(uint32_t));
-    s->ptr = (size_t*)malloc((mx.rows + 1) * sizeof(size_t));
-    if (!s->val || !s->col || !s->ptr) {
+    if (!s->val || !s->col) {
         dyn_matrix_free(&mx);
         dyn_csr_dispose(s);
         return JS_ThrowOutOfMemory(ctx);
     }
-    for (i = 0; i < mx.rows; i++) {
-        s->ptr[i] = at;
-        for (j = 0; j < mx.cols; j++) {
-            double v = mx.data[i * mx.cols + j];
-            if (v != 0.0) {
-                s->val[at] = v;
-                s->col[at] = (uint32_t)j;
-                at++;
-            }
-        }
-    }
-    s->ptr[mx.rows] = at;
+    cp.val = s->val;
+    cp.col = s->col;
+    mlk_par_run(nw, csr_fill_worker, &cp);
     dyn_matrix_free(&mx);
     return dyn_res_wrap(ctx, JS_UNDEFINED, dyn_csr_class_id, s, dyn_csr_dispose);
+}
+
+typedef struct {
+    const dyn_csr_t* s;
+    double* out;
+} csr_todense_par_t;
+
+static void csr_todense_worker(void* arg, unsigned worker, unsigned nworkers,
+    mlk_par_ctx_t* bar)
+{
+    csr_todense_par_t* p = (csr_todense_par_t*)arg;
+    const dyn_csr_t* s = p->s;
+    size_t i0 = (s->rows * (size_t)worker) / (size_t)nworkers;
+    size_t i1 = (s->rows * (size_t)(worker + 1u)) / (size_t)nworkers;
+    size_t i, k;
+    (void)bar;
+
+    for (i = i0; i < i1; i++) {
+        double* dst = p->out + i * s->cols;
+        for (k = s->ptr[i]; k < s->ptr[i + 1u]; k++)
+            dst[s->col[k]] += s->val[k];
+    }
 }
 
 JSValue dyn_csr_to_dense(JSContext* ctx, JSValueConst this_val,
@@ -246,8 +353,9 @@ JSValue dyn_csr_to_dense(JSContext* ctx, JSValueConst this_val,
 {
     dyn_csr_t* s = (dyn_csr_t*)dyn_res_native(ctx, this_val, dyn_csr_class_id);
     double* out;
-    size_t i, k;
     JSValue r;
+    csr_todense_par_t tp;
+    unsigned nw;
 
     (void)argc;
     (void)argv;
@@ -260,9 +368,12 @@ JSValue dyn_csr_to_dense(JSContext* ctx, JSValueConst this_val,
     if (!out)
         return JS_ThrowOutOfMemory(ctx);
     dyn_fiber_offload();
-    for (i = 0; i < s->rows; i++)
-        for (k = s->ptr[i]; k < s->ptr[i + 1]; k++)
-            out[i * s->cols + s->col[k]] += s->val[k];
+    tp.s = s;
+    tp.out = out;
+    nw = (s->nnz >= 131072u && s->rows >= 8u) ? mlk_par_plan(s->rows, 4u, 16u) : 1u;
+    if (nw > 16u)
+        nw = 16u;
+    mlk_par_run(nw, csr_todense_worker, &tp);
     r = dyn_ml_matrix_to_js(ctx, out, s->rows, s->cols, 0);
     free(out);
     return r;

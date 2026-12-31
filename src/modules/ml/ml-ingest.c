@@ -15,13 +15,46 @@ void dyn_matrix_free(dyn_matrix_t* mx)
 static int dyn_ml_read_row(JSContext* ctx, JSValueConst arr, double* out,
     size_t n)
 {
+    JSValue* fv = NULL;
+    uint32_t fc = 0;
+    int fast;
     size_t j;
-    for (j = 0; j < n; j++) {
+
+    dyn_fiber_onjs();
+    fast = (JS_GetFastArray)(ctx, arr, &fv, &fc);
+    if (fast && (size_t)fc >= n) {
+        for (j = 0; j < n; j++) {
+            JSValueConst val = fv[j];
+            int tag = JS_VALUE_GET_TAG(val);
+            if (tag == JS_TAG_INT) {
+                out[j] = (double)JS_VALUE_GET_INT(val);
+            } else if (JS_TAG_IS_FLOAT64(tag)) {
+                out[j] = JS_VALUE_GET_FLOAT64(val);
+            } else {
+                double x;
+                JSValue v = (JS_GetPropertyUint32)(ctx, arr, (uint32_t)j);
+                if (JS_IsException(v))
+                    return -1;
+                if ((JS_ToFloat64)(ctx, &x, v)) {
+                    (JS_FreeValue)(ctx, v);
+                    return -1;
+                }
+                (JS_FreeValue)(ctx, v);
+                out[j] = x;
+                if (!(JS_GetFastArray)(ctx, arr, &fv, &fc) || (size_t)fc < n) {
+                    j++;
+                    goto slow;
+                }
+            }
+        }
+        return 0;
+    }
+    j = 0;
+slow:
+    for (; j < n; j++) {
         double x;
-        JSValue* fv;
-        uint32_t fc;
         JSValue v;
-        if (JS_GetFastArray(ctx, arr, &fv, &fc) && j < fc) {
+        if ((JS_GetFastArray)(ctx, arr, &fv, &fc) && j < fc) {
             int tag = JS_VALUE_GET_TAG(fv[j]);
             if (tag == JS_TAG_INT) {
                 out[j] = (double)JS_VALUE_GET_INT(fv[j]);
@@ -32,14 +65,14 @@ static int dyn_ml_read_row(JSContext* ctx, JSValueConst arr, double* out,
                 continue;
             }
         }
-        v = JS_GetPropertyUint32(ctx, arr, (uint32_t)j);
+        v = (JS_GetPropertyUint32)(ctx, arr, (uint32_t)j);
         if (JS_IsException(v))
             return -1;
-        if (JS_ToFloat64(ctx, &x, v)) {
-            JS_FreeValue(ctx, v);
+        if ((JS_ToFloat64)(ctx, &x, v)) {
+            (JS_FreeValue)(ctx, v);
             return -1;
         }
-        JS_FreeValue(ctx, v);
+        (JS_FreeValue)(ctx, v);
         out[j] = x;
     }
     return 0;
@@ -47,7 +80,14 @@ static int dyn_ml_read_row(JSContext* ctx, JSValueConst arr, double* out,
 
 static int dyn_ml_row_len(JSContext* ctx, JSValueConst row, size_t* out)
 {
-    if (JS_IsArray(ctx, row))
+    JSValue* fv;
+    uint32_t fc;
+    dyn_fiber_onjs();
+    if ((JS_GetFastArray)(ctx, row, &fv, &fc)) {
+        *out = fc;
+        return 0;
+    }
+    if ((JS_IsArray)(ctx, row))
         return dyn_ml_len(ctx, row, out);
     {
         double* rp;
@@ -60,14 +100,21 @@ static int dyn_ml_read_row_generic(JSContext* ctx, JSValueConst row, double* dst
 {
     JSValue* fv;
     uint32_t fc;
-    if (JS_GetFastArray(ctx, row, &fv, &fc) && fc == cols)
+    dyn_fiber_onjs();
+    if ((JS_GetFastArray)(ctx, row, &fv, &fc)) {
+        if ((size_t)fc != cols) {
+            (JS_ThrowTypeError)(ctx,
+                "dyna:ml every row of X must have the same length");
+            return -1;
+        }
         return dyn_ml_read_row(ctx, row, dst, cols);
-    if (JS_IsArray(ctx, row)) {
+    }
+    if ((JS_IsArray)(ctx, row)) {
         size_t rlen;
         if (dyn_ml_len(ctx, row, &rlen))
             return -1;
         if (rlen != cols) {
-            JS_ThrowTypeError(ctx,
+            (JS_ThrowTypeError)(ctx,
                 "dyna:ml every row of X must have the same length");
             return -1;
         }
@@ -79,7 +126,7 @@ static int dyn_ml_read_row_generic(JSContext* ctx, JSValueConst row, double* dst
         if (dyn_ml_get_f64(ctx, row, &rp, &rn))
             return -1;
         if (rn != cols) {
-            JS_ThrowTypeError(ctx, "dyna:ml every row of X must have the same length");
+            (JS_ThrowTypeError)(ctx, "dyna:ml every row of X must have the same length");
             return -1;
         }
         memcpy(dst, rp, cols * sizeof(double));
@@ -92,8 +139,10 @@ int dyn_ml_ingest_matrix_array(JSContext* ctx, JSValueConst x,
 {
     size_t rows, cols, count, i;
     double* data;
+    JSValue* ofv = NULL;
+    uint32_t ofc = 0;
     JSValue row0;
-    int err;
+    int err, fast_outer;
 
     if (dyn_ml_len(ctx, x, &rows))
         return -1;
@@ -121,17 +170,57 @@ int dyn_ml_ingest_matrix_array(JSContext* ctx, JSValueConst x,
         JS_ThrowOutOfMemory(ctx);
         return -1;
     }
+    dyn_fiber_onjs();
+    fast_outer = (JS_GetFastArray)(ctx, x, &ofv, &ofc) && (size_t)ofc == rows;
     for (i = 0; i < rows; i++) {
-        JSValue row = JS_GetPropertyUint32(ctx, x, (uint32_t)i);
-        if (JS_IsException(row)) {
-            free(data);
-            return -1;
+        double* dst = data + i * cols;
+        if (fast_outer) {
+            JSValueConst row = ofv[i];
+            JSValue* rfv = NULL;
+            uint32_t rfc = 0;
+            if ((JS_GetFastArray)(ctx, row, &rfv, &rfc) && (size_t)rfc == cols) {
+                size_t j;
+                int all_num = 1;
+                for (j = 0; j < cols; j++) {
+                    JSValueConst val = rfv[j];
+                    int tag = JS_VALUE_GET_TAG(val);
+                    if (tag == JS_TAG_INT) {
+                        dst[j] = (double)JS_VALUE_GET_INT(val);
+                    } else if (JS_TAG_IS_FLOAT64(tag)) {
+                        dst[j] = JS_VALUE_GET_FLOAT64(val);
+                    } else {
+                        all_num = 0;
+                        break;
+                    }
+                }
+                if (all_num)
+                    continue;
+            }
+            /* Fallback: hold strong reference before calling generic reader */
+            {
+                JSValue row_dup = (JS_DupValue)(ctx, row);
+                err = dyn_ml_read_row_generic(ctx, row_dup, dst, cols);
+                (JS_FreeValue)(ctx, row_dup);
+                if (err) {
+                    free(data);
+                    return -1;
+                }
+                fast_outer = (JS_GetFastArray)(ctx, x, &ofv, &ofc) && (size_t)ofc == rows;
+                continue;
+            }
         }
-        err = dyn_ml_read_row_generic(ctx, row, data + i * cols, cols);
-        JS_FreeValue(ctx, row);
-        if (err) {
-            free(data);
-            return -1;
+        {
+            JSValue row = (JS_GetPropertyUint32)(ctx, x, (uint32_t)i);
+            if (JS_IsException(row)) {
+                free(data);
+                return -1;
+            }
+            err = dyn_ml_read_row_generic(ctx, row, dst, cols);
+            (JS_FreeValue)(ctx, row);
+            if (err) {
+                free(data);
+                return -1;
+            }
         }
     }
     mx->data = data;
@@ -267,22 +356,61 @@ int dyn_ml_ingest_any_vector(JSContext* ctx, JSValueConst v,
     return 0;
 }
 
+typedef struct {
+    const double* d;
+    size_t n;
+    int missing_ok;
+    size_t bad_part[64];
+} finite_par_t;
+
+static void finite_scan_worker(void* arg, unsigned worker, unsigned nworkers,
+    mlk_par_ctx_t* bar)
+{
+    finite_par_t* p = (finite_par_t*)arg;
+    const double* d = p->d;
+    size_t i0 = (p->n * (size_t)worker) / (size_t)nworkers;
+    size_t i1 = (p->n * (size_t)(worker + 1u)) / (size_t)nworkers;
+    size_t i, bad = 0;
+    (void)bar;
+
+    if (p->missing_ok) {
+        for (i = i0; i < i1; i++) {
+            uint64_t u;
+            memcpy(&u, &d[i], 8);
+            bad += ((u & UINT64_C(0x7fffffffffffffff)) == UINT64_C(0x7ff0000000000000));
+        }
+    } else {
+        for (i = i0; i < i1; i++) {
+            uint64_t u;
+            memcpy(&u, &d[i], 8);
+            bad += ((u & UINT64_C(0x7ff0000000000000)) == UINT64_C(0x7ff0000000000000));
+        }
+    }
+    p->bad_part[worker] = bad;
+}
+
+static size_t dyn_ml_bad_scan(const double* d, size_t n, int missing_ok)
+{
+    finite_par_t fp;
+    unsigned nw = (n >= 262144u) ? mlk_par_plan(n, 65536u, 16u) : 1u, tw;
+    size_t bad = 0;
+    if (nw > 16u)
+        nw = 16u;
+    fp.d = d;
+    fp.n = n;
+    fp.missing_ok = missing_ok;
+    nw = mlk_par_run(nw, finite_scan_worker, &fp);
+    for (tw = 0u; tw < nw; tw++)
+        bad += fp.bad_part[tw];
+    return bad;
+}
+
 static size_t dyn_ml_bad_cells(const dyn_matrix_t* mx, const double* y,
     int missing_ok)
 {
-    size_t n = mx->rows * mx->cols, i, bad = 0;
-    const double* d = mx->data;
-
-    if (missing_ok) {
-        for (i = 0; i < n; i++)
-            bad += (fabs(d[i]) == HUGE_VAL);
-    } else {
-        for (i = 0; i < n; i++)
-            bad += !(d[i] > -HUGE_VAL && d[i] < HUGE_VAL);
-    }
+    size_t bad = dyn_ml_bad_scan(mx->data, mx->rows * mx->cols, missing_ok);
     if (y)
-        for (i = 0; i < mx->rows; i++)
-            bad += !(y[i] > -HUGE_VAL && y[i] < HUGE_VAL);
+        bad += dyn_ml_bad_scan(y, mx->rows, 0);
     return bad;
 }
 
@@ -327,13 +455,7 @@ int dyn_ml_check_finite(JSContext* ctx, const dyn_matrix_t* mx,
 
 int dyn_ml_check_finite_fast(JSContext* ctx, const dyn_matrix_t* mx)
 {
-    size_t n = mx->rows * mx->cols, i;
-    const double* d = mx->data;
-    size_t bad = 0;
-
-    for (i = 0; i < n; i++)
-        bad += !(d[i] > -HUGE_VAL && d[i] < HUGE_VAL);
-    if (!bad)
+    if (!dyn_ml_bad_scan(mx->data, mx->rows * mx->cols, 0))
         return 0;
     JS_ThrowRangeError(ctx,
         "ml.predict: predict input contains NaN or infinite values");
@@ -560,31 +682,75 @@ int dyn_ml_ingest_X_w(JSContext* ctx, JSValueConst xv,
 JSValue dyn_ml_matrix_to_js(JSContext* ctx, const double* v, size_t rows,
     size_t cols, int flat)
 {
-    JSValue out, row;
+    JSValue row_stk[256], out_stk[256];
+    JSValue *rbuf = row_stk, *obuf = out_stk;
+    JSValue out;
     size_t i, j;
 
     if (flat)
         return dyn_ml_f64array(ctx, v, rows * cols);
-    out = JS_NewArray(ctx);
+    dyn_fiber_onjs();
+    if (rows == 0)
+        return (JS_NewArray)(ctx);
+    if (rows <= (size_t)INT_MAX && cols <= (size_t)INT_MAX) {
+        if (cols > 256u) {
+            rbuf = (JSValue*)malloc(cols * sizeof(JSValue));
+            if (!rbuf)
+                return (JS_ThrowOutOfMemory)(ctx);
+        }
+        if (rows > 256u) {
+            obuf = (JSValue*)malloc(rows * sizeof(JSValue));
+            if (!obuf) {
+                if (rbuf != row_stk)
+                    free(rbuf);
+                return (JS_ThrowOutOfMemory)(ctx);
+            }
+        }
+        for (i = 0; i < rows; i++) {
+            const double* src = v + i * cols;
+            JSValue row;
+            for (j = 0; j < cols; j++)
+                rbuf[j] = (JS_NewFloat64)(ctx, src[j]);
+            row = (JS_NewArrayFrom)(ctx, (int)cols, rbuf);
+            if (JS_IsException(row)) {
+                size_t k;
+                for (k = 0; k < i; k++)
+                    (JS_FreeValue)(ctx, obuf[k]);
+                if (rbuf != row_stk)
+                    free(rbuf);
+                if (obuf != out_stk)
+                    free(obuf);
+                return JS_EXCEPTION;
+            }
+            obuf[i] = row;
+        }
+        out = (JS_NewArrayFrom)(ctx, (int)rows, obuf);
+        if (rbuf != row_stk)
+            free(rbuf);
+        if (obuf != out_stk)
+            free(obuf);
+        return out;
+    }
+    out = (JS_NewArray)(ctx);
     if (JS_IsException(out))
         return out;
     for (i = 0; i < rows; i++) {
-        row = JS_NewArray(ctx);
+        JSValue row = (JS_NewArray)(ctx);
         if (JS_IsException(row)) {
-            JS_FreeValue(ctx, out);
+            (JS_FreeValue)(ctx, out);
             return JS_EXCEPTION;
         }
         for (j = 0; j < cols; j++) {
-            if (JS_DefinePropertyValueUint32(ctx, row, (uint32_t)j,
-                    JS_NewFloat64(ctx, v[i * cols + j]), JS_PROP_C_W_E)
+            if ((JS_DefinePropertyValueUint32)(ctx, row, (uint32_t)j,
+                    (JS_NewFloat64)(ctx, v[i * cols + j]), JS_PROP_C_W_E)
                 < 0) {
-                JS_FreeValue(ctx, row);
-                JS_FreeValue(ctx, out);
+                (JS_FreeValue)(ctx, row);
+                (JS_FreeValue)(ctx, out);
                 return JS_EXCEPTION;
             }
         }
-        if (JS_DefinePropertyValueUint32(ctx, out, (uint32_t)i, row, JS_PROP_C_W_E) < 0) {
-            JS_FreeValue(ctx, out);
+        if ((JS_DefinePropertyValueUint32)(ctx, out, (uint32_t)i, row, JS_PROP_C_W_E) < 0) {
+            (JS_FreeValue)(ctx, out);
             return JS_EXCEPTION;
         }
     }
@@ -737,29 +903,75 @@ int dyn_ml_is_matrix(JSContext* ctx, JSValueConst v)
 JSValue dyn_ml_rows_subset(JSContext* ctx, const dyn_matrix_t* mx,
     const uint32_t* idx, size_t n)
 {
-    JSValue arr = JS_NewArray(ctx);
-    size_t i, j;
+    JSValue row_stk[256], out_stk[256];
+    JSValue *rbuf = row_stk, *obuf = out_stk;
+    JSValue arr;
+    size_t cols = mx->cols, i, j;
+
+    dyn_fiber_onjs();
+    if (n == 0)
+        return (JS_NewArray)(ctx);
+    if (n <= (size_t)INT_MAX && cols <= (size_t)INT_MAX) {
+        if (cols > 256u) {
+            rbuf = (JSValue*)malloc(cols * sizeof(JSValue));
+            if (!rbuf)
+                return (JS_ThrowOutOfMemory)(ctx);
+        }
+        if (n > 256u) {
+            obuf = (JSValue*)malloc(n * sizeof(JSValue));
+            if (!obuf) {
+                if (rbuf != row_stk)
+                    free(rbuf);
+                return (JS_ThrowOutOfMemory)(ctx);
+            }
+        }
+        for (i = 0; i < n; i++) {
+            const double* src = mx->data + (size_t)idx[i] * cols;
+            JSValue row;
+            for (j = 0; j < cols; j++)
+                rbuf[j] = (JS_NewFloat64)(ctx, src[j]);
+            row = (JS_NewArrayFrom)(ctx, (int)cols, rbuf);
+            if (JS_IsException(row)) {
+                size_t k;
+                for (k = 0; k < i; k++)
+                    (JS_FreeValue)(ctx, obuf[k]);
+                if (rbuf != row_stk)
+                    free(rbuf);
+                if (obuf != out_stk)
+                    free(obuf);
+                return JS_EXCEPTION;
+            }
+            obuf[i] = row;
+        }
+        arr = (JS_NewArrayFrom)(ctx, (int)n, obuf);
+        if (rbuf != row_stk)
+            free(rbuf);
+        if (obuf != out_stk)
+            free(obuf);
+        return arr;
+    }
+    arr = (JS_NewArray)(ctx);
     if (JS_IsException(arr))
         return arr;
     for (i = 0; i < n; i++) {
-        JSValue row = JS_NewArray(ctx);
-        const double* src = mx->data + (size_t)idx[i] * mx->cols;
+        JSValue row = (JS_NewArray)(ctx);
+        const double* src = mx->data + (size_t)idx[i] * cols;
         if (JS_IsException(row)) {
-            JS_FreeValue(ctx, arr);
+            (JS_FreeValue)(ctx, arr);
             return JS_EXCEPTION;
         }
-        for (j = 0; j < mx->cols; j++)
-            if (JS_DefinePropertyValueUint32(ctx, row, (uint32_t)j,
-                    JS_NewFloat64(ctx, src[j]), JS_PROP_C_W_E)
+        for (j = 0; j < cols; j++)
+            if ((JS_DefinePropertyValueUint32)(ctx, row, (uint32_t)j,
+                    (JS_NewFloat64)(ctx, src[j]), JS_PROP_C_W_E)
                 < 0) {
-                JS_FreeValue(ctx, row);
-                JS_FreeValue(ctx, arr);
+                (JS_FreeValue)(ctx, row);
+                (JS_FreeValue)(ctx, arr);
                 return JS_EXCEPTION;
             }
-        if (JS_DefinePropertyValueUint32(ctx, arr, (uint32_t)i, row,
+        if ((JS_DefinePropertyValueUint32)(ctx, arr, (uint32_t)i, row,
                 JS_PROP_C_W_E)
             < 0) {
-            JS_FreeValue(ctx, arr);
+            (JS_FreeValue)(ctx, arr);
             return JS_EXCEPTION;
         }
     }
@@ -769,32 +981,54 @@ JSValue dyn_ml_rows_subset(JSContext* ctx, const dyn_matrix_t* mx,
 int dyn_ml_read_idx(JSContext* ctx, JSValueConst arr, uint32_t** out,
     size_t* n, size_t rows)
 {
-    int64_t len;
-    size_t i;
+    size_t len, i;
     uint32_t* v;
+    JSValue* fv = NULL;
+    uint32_t fc = 0;
+    int fast;
+
     if (dyn_ml_len(ctx, arr, n))
         return -1;
-    len = (int64_t)*n;
-    v = (uint32_t*)malloc((*n ? *n : 1) * sizeof(uint32_t));
+    len = *n;
+    v = (uint32_t*)malloc((len ? len : 1) * sizeof(uint32_t));
     if (!v) {
         JS_ThrowOutOfMemory(ctx);
         return -1;
     }
-    for (i = 0; i < (size_t)len; i++) {
-        JSValue e = JS_GetPropertyUint32(ctx, arr, (uint32_t)i);
+    dyn_fiber_onjs();
+    fast = (JS_GetFastArray)(ctx, arr, &fv, &fc) && (size_t)fc >= len;
+    for (i = 0; i < len; i++) {
         int64_t iv;
-        if (JS_IsException(e) || JS_ToInt64(ctx, &iv, e)) {
-            JS_FreeValue(ctx, e);
-            free(v);
-            return -1;
+        if (fast) {
+            JSValueConst ev = fv[i];
+            int tag = JS_VALUE_GET_TAG(ev);
+            if (tag == JS_TAG_INT) {
+                iv = (int64_t)JS_VALUE_GET_INT(ev);
+                if (iv < 0 || (uint64_t)iv >= (uint64_t)rows) {
+                    free(v);
+                    (JS_ThrowRangeError)(ctx, "dyna:ml fold index %lld is outside 0..%zu", (long long)iv, rows);
+                    return -1;
+                }
+                v[i] = (uint32_t)iv;
+                continue;
+            }
         }
-        JS_FreeValue(ctx, e);
-        if (iv < 0 || (uint64_t)iv >= (uint64_t)rows) {
-            free(v);
-            JS_ThrowRangeError(ctx, "dyna:ml fold index %lld is outside 0..%zu", (long long)iv, rows);
-            return -1;
+        {
+            JSValue e = (JS_GetPropertyUint32)(ctx, arr, (uint32_t)i);
+            if (JS_IsException(e) || (JS_ToInt64)(ctx, &iv, e)) {
+                (JS_FreeValue)(ctx, e);
+                free(v);
+                return -1;
+            }
+            (JS_FreeValue)(ctx, e);
+            if (iv < 0 || (uint64_t)iv >= (uint64_t)rows) {
+                free(v);
+                (JS_ThrowRangeError)(ctx, "dyna:ml fold index %lld is outside 0..%zu", (long long)iv, rows);
+                return -1;
+            }
+            v[i] = (uint32_t)iv;
+            fast = (JS_GetFastArray)(ctx, arr, &fv, &fc) && (size_t)fc >= len;
         }
-        v[i] = (uint32_t)iv;
     }
     *out = v;
     return 0;
@@ -821,30 +1055,42 @@ JSValue dyn_ml_drop_missing(JSContext* ctx, JSValueConst this_val,
         return JS_EXCEPTION;
     }
     keep = (uint32_t*)malloc((rows ? rows : 1) * sizeof(uint32_t));
-    outy = (double*)malloc((rows ? rows : 1) * sizeof(double));
-    if (!keep || !outy) {
+    if (!keep) {
         JS_ThrowOutOfMemory(ctx);
         goto done;
     }
+    if (have_y) {
+        outy = (double*)malloc((rows ? rows : 1) * sizeof(double));
+        if (!outy) {
+            JS_ThrowOutOfMemory(ctx);
+            goto done;
+        }
+    }
     {
-        double* packed = (double*)malloc(dyn_sat_mul3(rows ? rows : 1, cols, sizeof(double)));
+        double* packed = mx.owned ? mx.data
+                                  : (double*)malloc(dyn_sat_mul3(rows ? rows : 1, cols, sizeof(double)));
         if (!packed) {
             JS_ThrowOutOfMemory(ctx);
             goto done;
         }
         dyn_fiber_offload();
         for (i = 0; i < rows; i++) {
+            const double* row = mx.data + i * cols;
             int ok = 1;
-            for (j = 0; j < cols; j++)
-                if (!isfinite(mx.data[i * cols + j])) {
+            for (j = 0; j < cols; j++) {
+                uint64_t u;
+                memcpy(&u, &row[j], 8);
+                if ((u & UINT64_C(0x7ff0000000000000)) == UINT64_C(0x7ff0000000000000)) {
                     ok = 0;
                     break;
                 }
+            }
             if (ok && y && !isfinite(y[i]))
                 ok = 0;
             if (!ok)
                 continue;
-            memcpy(packed + kept * cols, mx.data + i * cols, cols * sizeof(double));
+            if (packed != mx.data || kept != i)
+                memmove(packed + kept * cols, row, cols * sizeof(double));
             if (y)
                 outy[kept] = y[i];
             keep[kept] = (uint32_t)i;
@@ -852,11 +1098,13 @@ JSValue dyn_ml_drop_missing(JSContext* ctx, JSValueConst this_val,
         }
         res = JS_NewObject(ctx);
         if (JS_IsException(res)) {
-            free(packed);
+            if (packed != mx.data)
+                free(packed);
             goto done;
         }
         xs = dyn_ml_matrix_to_js(ctx, packed, kept, cols, 0);
-        free(packed);
+        if (packed != mx.data)
+            free(packed);
         if (JS_IsException(xs)) {
             JS_FreeValue(ctx, res);
             res = JS_EXCEPTION;
@@ -867,31 +1115,60 @@ JSValue dyn_ml_drop_missing(JSContext* ctx, JSValueConst this_val,
             res = JS_EXCEPTION;
             goto done;
         }
-        ys = have_y ? dyn_ml_f64array(ctx, outy, kept) : JS_UNDEFINED;
+        if (have_y) {
+            if (kept == rows) {
+                ys = dyn_ml_f64array_take(ctx, outy, kept);
+                outy = NULL;
+            } else {
+                ys = dyn_ml_f64array(ctx, outy, kept);
+            }
+        } else {
+            ys = JS_UNDEFINED;
+        }
         if (JS_IsException(ys) || JS_DefinePropertyValueStr(ctx, res, "y", ys, JS_PROP_C_W_E) < 0) {
             JS_FreeValue(ctx, res);
             res = JS_EXCEPTION;
             goto done;
         }
-        ks = JS_NewArray(ctx);
-        if (JS_IsException(ks)) {
-            JS_FreeValue(ctx, res);
-            res = JS_EXCEPTION;
-            goto done;
-        }
-        for (i = 0; i < kept; i++)
-            if (JS_DefinePropertyValueUint32(ctx, ks, (uint32_t)i,
-                    JS_NewUint32(ctx, keep[i]), JS_PROP_C_W_E)
-                < 0) {
-                JS_FreeValue(ctx, ks);
-                JS_FreeValue(ctx, res);
+        {
+            JSValue kstk[256];
+            JSValue* kbuf = kstk;
+            dyn_fiber_onjs();
+            if (kept == 0) {
+                ks = (JS_NewArray)(ctx);
+            } else if (kept <= (size_t)INT_MAX) {
+                if (kept > 256u) {
+                    kbuf = (JSValue*)malloc(kept * sizeof(JSValue));
+                    if (!kbuf) {
+                        (JS_FreeValue)(ctx, res);
+                        res = (JS_ThrowOutOfMemory)(ctx);
+                        goto done;
+                    }
+                }
+                for (i = 0; i < kept; i++)
+                    kbuf[i] = (JS_NewUint32)(ctx, keep[i]);
+                ks = (JS_NewArrayFrom)(ctx, (int)kept, kbuf);
+                if (kbuf != kstk)
+                    free(kbuf);
+            } else {
+                ks = (JS_NewArray)(ctx);
+                if (!JS_IsException(ks)) {
+                    for (i = 0; i < kept; i++)
+                        if ((JS_DefinePropertyValueUint32)(ctx, ks, (uint32_t)i,
+                                (JS_NewUint32)(ctx, keep[i]), JS_PROP_C_W_E)
+                            < 0) {
+                            (JS_FreeValue)(ctx, ks);
+                            ks = JS_EXCEPTION;
+                            break;
+                        }
+                }
+            }
+            if (JS_IsException(ks)
+                || (JS_DefinePropertyValueStr)(ctx, res, "kept", ks, JS_PROP_C_W_E) < 0) {
+                (JS_FreeValue)(ctx, res);
                 res = JS_EXCEPTION;
                 goto done;
             }
-        if (JS_DefinePropertyValueStr(ctx, res, "kept", ks, JS_PROP_C_W_E) < 0) {
-            JS_FreeValue(ctx, res);
-            res = JS_EXCEPTION;
-            goto done;
         }
     }
 done:

@@ -335,11 +335,133 @@ static void t_gmm(void)
     }
 }
 
+static void t_kdtree(void)
+{
+    static const size_t dims[] = { 1, 2, 4, 8, 16 };
+    size_t di, i, j, q;
+    for (di = 0; di < sizeof(dims) / sizeof(dims[0]); di++) {
+        size_t d = dims[di], n = 220;
+        double* X = (double*)malloc(n * d * sizeof(double));
+        double* Q = (double*)malloc(25 * d * sizeof(double));
+        mlk_kdtree_t kt;
+        size_t ks[3] = { 1, 5, 25 }, ki;
+        if (!X || !Q)
+            abort();
+        for (i = 0; i < n; i++)
+            for (j = 0; j < d; j++)
+                X[i * d + j] = (i % 11 == 0 && i > 0) ? X[(i - 11) * d + j] : (urand() * 10.0 - 5.0);
+        for (q = 0; q < 25; q++)
+            for (j = 0; j < d; j++)
+                Q[q * d + j] = (q == 0) ? X[j] : (urand() * 10.0 - 5.0);
+        CHECK(mlk_kdtree_build(&kt, X, n, d) == 0, "kdtree build d=%zu", d);
+        for (ki = 0; ki < 3; ki++) {
+            size_t k = ks[ki];
+            for (q = 0; q < 25; q++) {
+                uint32_t idx[25];
+                double dist[25], all[220];
+                mlk_kdtree_knn(&kt, Q + q * d, k, dist, idx);
+                for (i = 0; i < n; i++)
+                    all[i] = sq(Q + q * d, X + i * d, d);
+                /* Sort all distances ascending to verify exact k-th distance */
+                for (i = 0; i < k; i++) {
+                    size_t best = i, m;
+                    for (m = i + 1; m < n; m++)
+                        if (all[m] < all[best])
+                            best = m;
+                    {
+                        double tmp = all[i];
+                        all[i] = all[best];
+                        all[best] = tmp;
+                    }
+                }
+                for (i = 0; i < k; i++) {
+                    double got_d = sq(Q + q * d, X + (size_t)idx[i] * d, d);
+                    CHECK(fabs(got_d - dist[i]) <= 1e-11 * (got_d + 1.0), "kdtree dist match d=%zu k=%zu", d, k);
+                    CHECK(fabs(dist[i] - all[i]) <= 1e-11 * (all[i] + 1.0), "kdtree exact kth d=%zu k=%zu i=%zu", d, k, i);
+                }
+            }
+        }
+        mlk_kdtree_free(&kt);
+        free(X);
+        free(Q);
+    }
+}
+
+static void t_dbscan_highd(void)
+{
+    static const size_t dims[] = { 20, 32 };
+    size_t di, i, j;
+    for (di = 0; di < 2; di++) {
+        size_t d = dims[di], n = 200;
+        double* X = (double*)malloc(n * d * sizeof(double));
+        int got[200], want[200], core[200], map[200];
+        dyn_dbscan_t m;
+        int nc, wc;
+        if (!X)
+            abort();
+        for (i = 0; i < n; i++) {
+            size_t c = i < 180 ? (i % 4) : 99;
+            for (j = 0; j < d; j++)
+                X[i * d + j] = (c == 99) ? (50.0 + urand() * 20.0) : ((double)c * 6.0 + (urand() - 0.5) * 0.6);
+        }
+        memset(&m, 0, sizeof(m));
+        m.eps = 2.5;
+        m.eps2 = m.eps * m.eps;
+        m.min_pts = 4;
+        nc = mlk_dbscan_run(&m, X, n, d, got);
+        wc = o_dbscan(X, n, d, m.eps, m.min_pts, want, core);
+        CHECK(nc == wc, "dbscan high-D d=%zu clusters got %d want %d", d, nc, wc);
+        for (i = 0; i < (size_t)wc; i++)
+            map[i] = -2;
+        for (i = 0; i < n; i++) {
+            if (!core[i])
+                continue;
+            if (map[want[i]] == -2)
+                map[want[i]] = got[i];
+            CHECK(map[want[i]] == got[i], "dbscan high-D d=%zu core row %zu", d, i);
+        }
+        free(X);
+    }
+}
+
+static void t_gmm_large_offset(void)
+{
+    enum { N = 200,
+        D = 4,
+        K = 2 };
+    double X[N * D];
+    dyn_gmm_t m;
+    size_t i, j;
+    int rc;
+    for (i = 0; i < N; i++) {
+        double c = (i < N / 2) ? 0.0 : 10.0;
+        for (j = 0; j < D; j++)
+            X[i * D + j] = 1e8 + c + 0.5 * gauss();
+    }
+    memset(&m, 0, sizeof(m));
+    m.k = K;
+    m.max_iter = 50;
+    m.tol = 1e-6;
+    m.seed = 42;
+    rc = mlk_gmm_learn(&m, X, N, D, never, NULL);
+    CHECK(rc == MLK_CL_OK && m.fitted && isfinite(m.loglik), "gmm 1e8 offset succeeds");
+    for (i = 0; i < K * D; i++)
+        CHECK(m.var[i] > 0.05 && m.var[i] < 1.5, "gmm 1e8 offset variance accurate var=%.4f", m.var[i]);
+    free(m.weight);
+    free(m.mean);
+    free(m.var);
+    free(m.inv_var);
+    free(m.lognorm);
+}
+
 int main(void)
 {
     t_kmeans();
     t_dbscan();
     t_gmm();
+    t_kdtree();
+    t_dbscan_highd();
+    t_gmm_large_offset();
     printf("%s test_mlk_cluster: %d checks, %d failed\n", fails ? "FAIL" : "PASS", checks, fails);
     return fails != 0;
 }

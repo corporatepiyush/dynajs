@@ -39,7 +39,7 @@ matcher,module,dyna:matcher,,,src/core/dyn-ac.c src/core/dyn-ac.h,tests/matcher,
 mathx,module,dyna:mathx,nn,nn,src/core/sigk,tests/mathx,133,13,0,1,bb_mathx.js bb_simd.js
 mesh,module,dyna:mesh,,,src/core/dyn-pqk.c src/core/dyn-pqk.h,tests/mesh,4,11,0,2,
 metrics,module,dyna:metrics,,http llm s3 scrape,,tests/metrics,8,0,0,0,bb_net.js
-ml,module,dyna:ml,,,,tests/ml,86,3,0,1,bb_ml.js
+ml,module,dyna:ml,,,,tests/ml,87,3,0,1,bb_ml.js
 mmapds,module,dyna:mmapds,,docdb lexparse vec,,tests/mmapds,96,1,0,1,
 mqtt,module,dyna:mqtt,tls,,,tests/mqtt,9,1,0,0,
 mysql,module,dyna:mysql,tls,,,tests/mysql,7,1,0,0,

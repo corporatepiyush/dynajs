@@ -11,13 +11,18 @@ void dyn_boost_leaf_newton(dyn_tree_t* t, const double* X, size_t cols,
         return;
     memset(num, 0, t->n_nodes * sizeof(double));
     memset(den, 0, t->n_nodes * sizeof(double));
-    for (i = 0; i < n; i++) {
-        uint32_t row = rows_in[i];
-        uint32_t leaf = dyn_tree_leaf_index(t, X + (size_t)row * cols, cols);
-        if (w) {
-            num[leaf] += w[row] * grad[row];
-            den[leaf] += w[row] * hess[row];
-        } else {
+    if (w) {
+        for (i = 0; i < n; i++) {
+            uint32_t row = rows_in[i];
+            uint32_t leaf = dyn_tree_leaf_index(t, X + (size_t)row * cols, cols);
+            double wi = w[row];
+            num[leaf] += wi * grad[row];
+            den[leaf] += wi * hess[row];
+        }
+    } else {
+        for (i = 0; i < n; i++) {
+            uint32_t row = rows_in[i];
+            uint32_t leaf = dyn_tree_leaf_index(t, X + (size_t)row * cols, cols);
             num[leaf] += grad[row];
             den[leaf] += hess[row];
         }
@@ -35,22 +40,19 @@ void dyn_boost_init_base(int classifier, size_t n_out, const double* y,
 {
     size_t i, k;
     double wtot = 0.0;
-    for (i = 0; i < rows; i++)
-        wtot += w ? w[i] : 1.0;
+    if (w) {
+        for (i = 0; i < rows; i++)
+            wtot += w[i];
+    } else {
+        wtot = (double)rows;
+    }
     if (wtot <= 0.0)
         wtot = 1.0;
 
     if (!classifier) {
         double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
         if (w) {
-            for (i = 0; i + 4u <= rows; i += 4u) {
-                s0 += w[i] * y[i];
-                s1 += w[i + 1u] * y[i + 1u];
-                s2 += w[i + 2u] * y[i + 2u];
-                s3 += w[i + 3u] * y[i + 3u];
-            }
-            for (; i < rows; i++)
-                s0 += w[i] * y[i];
+            s0 = dyn_ml_dot(w, y, rows);
         } else {
             for (i = 0; i + 4u <= rows; i += 4u) {
                 s0 += y[i];
@@ -128,32 +130,64 @@ void dyn_boost_init_base(int classifier, size_t n_out, const double* y,
     }
 }
 
-void dyn_xgb_grad_hess(int classifier, size_t n_out, size_t k,
-    const double* pred, const double* y,
-    const double* classes, const double* w,
-    size_t rows, double* g, double* h)
-{
-    size_t i, j;
+typedef struct {
+    int classifier;
+    size_t n_out, k, rows;
+    const double* pred;
+    const double* y;
+    const double* classes;
+    const double* w;
+    double* g;
+    double* h;
+} xgb_gh_par_t;
 
-    if (!classifier) {
-        for (i = 0; i < rows; i++) {
-            g[i] = pred[i] - y[i];
-            h[i] = 1.0;
+static void xgb_gh_worker(void* arg, unsigned worker, unsigned nworkers,
+    mlk_par_ctx_t* bar)
+{
+    const xgb_gh_par_t* p = (const xgb_gh_par_t*)arg;
+    size_t i0 = (p->rows * (size_t)worker) / (size_t)nworkers;
+    size_t i1 = (p->rows * (size_t)(worker + 1u)) / (size_t)nworkers;
+    const double *pred = p->pred, *y = p->y, *classes = p->classes, *w = p->w;
+    double *g = p->g, *h = p->h;
+    size_t i, j, n_out = p->n_out, k = p->k;
+
+    (void)bar;
+    if (!p->classifier) {
+        if (w) {
+            for (i = i0; i < i1; i++) {
+                double wi = w[i];
+                g[i] = (pred[i] - y[i]) * wi;
+                h[i] = wi;
+            }
+        } else {
+            for (i = i0; i < i1; i++) {
+                g[i] = pred[i] - y[i];
+                h[i] = 1.0;
+            }
         }
-    } else if (n_out == 1) {
-        for (i = 0; i < rows; i++) {
-            double p = 1.0 / (1.0 + exp(-pred[i]));
-            double t = (y[i] == classes[1]) ? 1.0 : 0.0;
-            g[i] = p - t;
-            h[i] = p * (1.0 - p);
-            if (h[i] < 1e-16)
-                h[i] = 1e-16;
+    } else if (n_out == 1u) {
+        double cls1 = classes[1];
+        for (i = i0; i < i1; i++) {
+            double pr = 1.0 / (1.0 + exp(-pred[i]));
+            double t = (y[i] == cls1) ? 1.0 : 0.0;
+            double hv = pr * (1.0 - pr);
+            if (hv < 1e-16)
+                hv = 1e-16;
+            if (w) {
+                double wi = w[i];
+                g[i] = (pr - t) * wi;
+                h[i] = hv * wi;
+            } else {
+                g[i] = pr - t;
+                h[i] = hv;
+            }
         }
     } else {
-        for (i = 0; i < rows; i++) {
+        double clsk = classes[k];
+        for (i = i0; i < i1; i++) {
             const double* f = pred + i * n_out;
-            double mx = f[0], s = 0.0, ek = 0.0, p;
-            for (j = 1; j < n_out; j++)
+            double mx = f[0], s = 0.0, ek = 0.0, pr, hv;
+            for (j = 1u; j < n_out; j++)
                 if (f[j] > mx)
                     mx = f[j];
             for (j = 0; j < n_out; j++) {
@@ -162,19 +196,42 @@ void dyn_xgb_grad_hess(int classifier, size_t n_out, size_t k,
                     ek = e;
                 s += e;
             }
-            p = ek / s;
-            g[i] = p - ((y[i] == classes[k]) ? 1.0 : 0.0);
-            h[i] = 2.0 * p * (1.0 - p);
-            if (h[i] < 1e-16)
-                h[i] = 1e-16;
+            pr = ek / s;
+            hv = 2.0 * pr * (1.0 - pr);
+            if (hv < 1e-16)
+                hv = 1e-16;
+            if (w) {
+                double wi = w[i];
+                g[i] = (pr - ((y[i] == clsk) ? 1.0 : 0.0)) * wi;
+                h[i] = hv * wi;
+            } else {
+                g[i] = pr - ((y[i] == clsk) ? 1.0 : 0.0);
+                h[i] = hv;
+            }
         }
     }
-    if (w) {
-        for (i = 0; i < rows; i++) {
-            g[i] *= w[i];
-            h[i] *= w[i];
-        }
-    }
+}
+
+void dyn_xgb_grad_hess(int classifier, size_t n_out, size_t k,
+    const double* pred, const double* y,
+    const double* classes, const double* w,
+    size_t rows, double* g, double* h)
+{
+    xgb_gh_par_t p;
+    unsigned nw = (rows * (classifier ? (n_out > 1u ? n_out * 4u : 4u) : 1u) >= 32768u && rows >= 1024u)
+        ? mlk_par_plan(rows, 1024u, 0u)
+        : 1u;
+    p.classifier = classifier;
+    p.n_out = n_out;
+    p.k = k;
+    p.rows = rows;
+    p.pred = pred;
+    p.y = y;
+    p.classes = classes;
+    p.w = w;
+    p.g = g;
+    p.h = h;
+    mlk_par_run(nw, xgb_gh_worker, &p);
 }
 
 double dyn_xgb_val_loss(int classifier, size_t n_out, const double* pred,

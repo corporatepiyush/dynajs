@@ -16,57 +16,124 @@
 
 #define DYN_TREE_MAX_DEPTH 1024
 
+typedef struct mlk_par_ctx mlk_par_ctx_t;
+typedef void (*mlk_par_fn)(void* arg, unsigned worker, unsigned nworkers,
+    mlk_par_ctx_t* bar);
+typedef unsigned (*mlk_par_plan_fn)(size_t units, size_t min_units_per_worker,
+    unsigned cap);
+typedef unsigned (*mlk_par_run_fn)(unsigned nworkers, mlk_par_fn fn, void* arg);
+typedef void (*mlk_par_barrier_fn)(mlk_par_ctx_t* bar);
+
+void mlk_set_par(mlk_par_plan_fn plan_fn, mlk_par_run_fn run_fn,
+    mlk_par_barrier_fn bar_fn);
+unsigned mlk_par_plan(size_t units, size_t min_units_per_worker, unsigned cap);
+unsigned mlk_par_run(unsigned nworkers, mlk_par_fn fn, void* arg);
+void mlk_par_barrier(mlk_par_ctx_t* bar);
+
+double mlk_dot_wide(const double* a, const double* b, size_t n);
+double mlk_sqdist_wide(const double* a, const double* b, size_t n);
+void mlk_axpy_wide(double* restrict y, double alpha,
+    const double* restrict x, size_t n);
+double mlk_wsqdist(const double* x, const double* mu, const double* iv, size_t n);
+void mlk_dot4(const double* a0, const double* a1,
+    const double* a2, const double* a3,
+    const double* b, size_t n, double out[4]);
+void mlk_sqdist4(const double* x, const double* c0,
+    const double* c1, const double* c2,
+    const double* c3, size_t n, double out[4]);
+void mlk_axpy4(double* restrict y,
+    double a0, const double* restrict x0,
+    double a1, const double* restrict x1,
+    double a2, const double* restrict x2,
+    double a3, const double* restrict x3, size_t n);
+void mlk_gemm_nt(const double* A, size_t lda, const double* B, size_t ldb,
+    double* C, size_t ldc, size_t M, size_t N, size_t K,
+    double alpha, double beta);
+void mlk_gemm_nn(const double* A, size_t lda, const double* B, size_t ldb,
+    double* C, size_t ldc, size_t M, size_t N, size_t K,
+    double alpha, double beta);
+int mlk_syrk_upper(const double* X, size_t ldx, const double* w,
+    const double* mean, const double* y,
+    size_t rows, size_t cols, double* C, size_t ldc,
+    double* col_sum, double* xty, double* ysum_out, double* wsum_out);
+void mlk_givens_rows(double* restrict r0, double* restrict r1,
+    double c, double s, size_t n);
+void mlk_rank2_row(double* restrict row, double a, const double* restrict x,
+    double b, const double* restrict y, size_t n);
+
 static inline double dyn_ml_dot(const double* a, const double* b, size_t n)
 {
-    double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
-    size_t j = 0;
 #ifndef DYN_ML_NO_SIMD
-    for (; j + 4 <= n; j += 4) {
-        s0 += a[j] * b[j];
-        s1 += a[j + 1] * b[j + 1];
-        s2 += a[j + 2] * b[j + 2];
-        s3 += a[j + 3] * b[j + 3];
-    }
+    if (n >= 16u)
+        return mlk_dot_wide(a, b, n);
 #endif
-    for (; j < n; j++)
-        s0 += a[j] * b[j];
-    return (s0 + s1) + (s2 + s3);
+    {
+        double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
+        size_t j = 0;
+#ifndef DYN_ML_NO_SIMD
+        for (; j + 4u <= n; j += 4u) {
+            s0 += a[j] * b[j];
+            s1 += a[j + 1u] * b[j + 1u];
+            s2 += a[j + 2u] * b[j + 2u];
+            s3 += a[j + 3u] * b[j + 3u];
+        }
+#endif
+        for (; j < n; j++)
+            s0 += a[j] * b[j];
+        return (s0 + s1) + (s2 + s3);
+    }
 }
 
 static inline double dyn_ml_sqdist(const double* a, const double* b, size_t d)
 {
-    double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0, t;
-    size_t j = 0;
 #ifndef DYN_ML_NO_SIMD
-    for (; j + 4 <= d; j += 4) {
-        t = a[j] - b[j];
-        s0 += t * t;
-        t = a[j + 1] - b[j + 1];
-        s1 += t * t;
-        t = a[j + 2] - b[j + 2];
-        s2 += t * t;
-        t = a[j + 3] - b[j + 3];
-        s3 += t * t;
-    }
+    if (d >= 16u)
+        return mlk_sqdist_wide(a, b, d);
 #endif
-    for (; j < d; j++) {
-        t = a[j] - b[j];
-        s0 += t * t;
+    {
+        double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0, t;
+        size_t j = 0;
+#ifndef DYN_ML_NO_SIMD
+        for (; j + 4u <= d; j += 4u) {
+            t = a[j] - b[j];
+            s0 += t * t;
+            t = a[j + 1u] - b[j + 1u];
+            s1 += t * t;
+            t = a[j + 2u] - b[j + 2u];
+            s2 += t * t;
+            t = a[j + 3u] - b[j + 3u];
+            s3 += t * t;
+        }
+#endif
+        for (; j < d; j++) {
+            t = a[j] - b[j];
+            s0 += t * t;
+        }
+        return (s0 + s1) + (s2 + s3);
     }
-    return (s0 + s1) + (s2 + s3);
 }
 
 static inline void dyn_ml_axpy(double* restrict y, double alpha,
     const double* restrict x, size_t n)
 {
-    size_t j;
-    for (j = 0; j < n; j++) {
-        double p = alpha * x[j];
-        y[j] = y[j] + p;
+#ifndef DYN_ML_NO_SIMD
+    if (n >= 16u) {
+        mlk_axpy_wide(y, alpha, x, n);
+        return;
+    }
+#endif
+    {
+        size_t j;
+        for (j = 0; j < n; j++) {
+            double p = alpha * x[j];
+            y[j] = y[j] + p;
+        }
     }
 }
 
 int dyn_solve(double* A, double* b, size_t p, double min_pivot);
+int mlk_cholesky_solve(double* A, double* b, size_t p, double min_pivot);
+int mlk_sym_eig(double* A, double* evals, double* V, size_t p);
 
 typedef int (*dyn_ml_cmp_fn)(const void*, const void*);
 
@@ -131,6 +198,7 @@ typedef struct {
 } dyn_tree_opts_t;
 
 void dyn_tree_free(dyn_tree_t* t);
+void dyn_tree_shrink(dyn_tree_t* t);
 
 typedef struct {
     double key;
@@ -140,6 +208,7 @@ typedef struct {
 
 int dyn_ml_kv_cmp(const void* a, const void* b);
 int dyn_ml_kv_radix(dyn_tree_kv_t* a, size_t n);
+int dyn_ml_kv_radix_buf(dyn_tree_kv_t* a, size_t n, dyn_tree_kv_t* tmp);
 
 void dyn_ml_kv_sort_r(dyn_tree_kv_t* a, size_t n, size_t depth,
     size_t limit);
@@ -179,6 +248,27 @@ typedef struct {
     const uint8_t* cls_of;
     size_t n_cand;
     uint8_t* tiefree;
+    /* Optional accelerators (zero-initialized when unused) */
+    // cols * rows feature-major copy of X
+    const double* Xt;
+    // cols * rows per-feature sorted row indices
+    const uint32_t* col_sorted;
+    // rows reusable radix sort scratch
+    dyn_tree_kv_t* kv_tmp;
+    // rows scratch for O(rows) presort scan
+    uint32_t* row_mult;
+    // nonzero inside parallel RF workers to avoid nested par
+    int no_par;
+    // nonzero when idx has no duplicate row indices
+    int unique_rows;
+    // optional reusable histogram subtraction stack
+    double* h_stack;
+    // capacity of h_stack in doubles
+    size_t h_stack_cap;
+    // optional reusable cols * rows pre-sorted partition buf
+    uint32_t* ps_buf;
+    // optional reusable rows side-flag array
+    uint8_t* ps_side;
 } dyn_tree_work_t;
 
 uint32_t dyn_tree_leaf_index(const dyn_tree_t* t, const double* x,
@@ -400,6 +490,38 @@ double dyn_gmm_estep(const dyn_gmm_t* m, const double* X, size_t rows,
 
 int mlk_gmm_learn(dyn_gmm_t* m, const double* X,
     size_t rows, size_t cols, int (*poll)(void*), void* ud);
+
+#define MLK_KDT_MAX_DIM 16u
+#define MLK_KDT_LEAF 24u
+
+typedef struct {
+    uint32_t left;
+    uint32_t right;
+    uint32_t lo;
+    uint32_t hi;
+    uint32_t dim;
+    double split;
+    double diag2;
+} mlk_kdt_node_t;
+
+typedef struct {
+    mlk_kdt_node_t* nodes;
+    // n_nodes * 2 * cols
+    double* bbox;
+    // rows * cols
+    double* X_ord;
+    // rows
+    uint32_t* orig;
+    size_t n_nodes;
+    size_t cap_nodes;
+    size_t rows;
+    size_t cols;
+} mlk_kdtree_t;
+
+int mlk_kdtree_build(mlk_kdtree_t* t, const double* X, size_t rows, size_t cols);
+void mlk_kdtree_free(mlk_kdtree_t* t);
+void mlk_kdtree_knn(const mlk_kdtree_t* t, const double* q, size_t k,
+    double* nd, uint32_t* ni);
 
 void dyn_linreg_dispose(void* native);
 

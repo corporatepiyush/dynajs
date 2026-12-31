@@ -32,10 +32,37 @@ JSValue dyn_pca_ctor(JSContext* ctx, JSValueConst new_target, int argc,
     return dyn_res_wrap(ctx, new_target, dyn_pca_class_id, m, dyn_pca_dispose);
 }
 
+typedef struct {
+    const double* X;
+    // nw * cols
+    double* sum_slab;
+    size_t rows;
+    size_t cols;
+} pca_mean_par_t;
+
+static void pca_mean_worker(void* arg, unsigned worker, unsigned nworkers,
+    mlk_par_ctx_t* bar)
+{
+    const pca_mean_par_t* s = (const pca_mean_par_t*)arg;
+    size_t i0 = (s->rows * (size_t)worker) / (size_t)nworkers;
+    size_t i1 = (s->rows * (size_t)(worker + 1u)) / (size_t)nworkers;
+    size_t cols = s->cols;
+    double* sum = s->sum_slab + (size_t)worker * cols;
+    size_t i, j;
+
+    (void)bar;
+    memset(sum, 0, cols * sizeof(double));
+    for (i = i0; i < i1; i++) {
+        const double* xi = s->X + i * cols;
+        for (j = 0; j < cols; j++)
+            sum[j] += xi[j];
+    }
+}
+
 static int dyn_pca_learn(JSContext* ctx, dyn_pca_t* m, const double* X,
     size_t rows, size_t cols)
 {
-    double *mean = NULL, *cov = NULL, *V = NULL, *row = NULL;
+    double *mean = NULL, *cov = NULL, *V = NULL, *evals = NULL;
     double *comp = NULL, *var = NULL;
     size_t* order = NULL;
     size_t want, i, j, a, b;
@@ -56,79 +83,116 @@ static int dyn_pca_learn(JSContext* ctx, dyn_pca_t* m, const double* X,
         JS_ThrowRangeError(ctx, "ml.fit: too many features for PCA");
         return -1;
     }
+    if ((uint64_t)cols * cols * cols * DYN_JACOBI_SWEEPS > (uint64_t)1 << 36) {
+        JS_ThrowRangeError(ctx,
+            "ml.fit: PCA on %zu columns exceeds the Jacobi work budget",
+            cols);
+        return -1;
+    }
     mean = (double*)calloc(cols, sizeof(double));
     cov = (double*)calloc(cols * cols, sizeof(double));
     V = (double*)malloc(cols * cols * sizeof(double));
-    row = (double*)malloc(cols * sizeof(double));
+    evals = (double*)malloc(cols * sizeof(double));
     comp = (double*)malloc(want * cols * sizeof(double));
     var = (double*)malloc(want * sizeof(double));
     order = (size_t*)calloc(cols, sizeof(size_t));
-    if (!mean || !cov || !V || !row || !comp || !var || !order) {
+    if (!mean || !cov || !V || !evals || !comp || !var || !order) {
         free(mean);
         free(cov);
         free(V);
-        free(row);
+        free(evals);
         free(comp);
         free(var);
         free(order);
         JS_ThrowOutOfMemory(ctx);
         return -1;
     }
-    for (i = 0; i < rows; i++)
-        for (j = 0; j < cols; j++)
-            mean[j] += X[i * cols + j];
-    for (j = 0; j < cols; j++)
-        mean[j] /= (double)rows;
 
-    for (i = 0; i < rows; i++) {
-        const double* xi = X + i * cols;
-        for (j = 0; j < cols; j++)
-            row[j] = xi[j] - mean[j];
-        for (a = 0; a < cols; a++)
-            dyn_ml_axpy(cov + a * cols + a, row[a], row + a, cols - a);
-    }
-    denom = (double)(rows - 1);
-    for (a = 0; a < cols; a++)
-        for (b = a; b < cols; b++) {
-            double v = cov[a * cols + b] / denom;
-            cov[a * cols + b] = v;
-            cov[b * cols + a] = v;
+    /* Parallel column mean computation */
+    {
+        unsigned nw = (rows * cols >= 32768u && rows >= 256u)
+            ? mlk_par_plan(rows, 256u, 64u)
+            : 1u;
+        double* slab = (nw > 1u) ? (double*)malloc((size_t)nw * cols * sizeof(double)) : NULL;
+        if (nw > 1u && slab) {
+            pca_mean_par_t ms;
+            unsigned w;
+            ms.X = X;
+            ms.sum_slab = slab;
+            ms.rows = rows;
+            ms.cols = cols;
+            nw = mlk_par_run(nw, pca_mean_worker, &ms);
+            memcpy(mean, slab, cols * sizeof(double));
+            for (w = 1u; w < nw; w++)
+                dyn_ml_axpy(mean, 1.0, slab + (size_t)w * cols, cols);
+            free(slab);
+        } else {
+            free(slab);
+            for (i = 0; i < rows; i++) {
+                const double* xi = X + i * cols;
+                for (j = 0; j < cols; j++)
+                    mean[j] += xi[j];
+            }
         }
-    for (a = 0; a < cols; a++)
+        {
+            double inv_r = 1.0 / (double)rows;
+            for (j = 0; j < cols; j++)
+                mean[j] *= inv_r;
+        }
+    }
+
+    /* Cache-blocked SIMD parallel centered covariance via mlk_syrk_upper */
+    if (mlk_syrk_upper(X, cols, NULL, mean, NULL, rows, cols,
+            cov, cols, NULL, NULL, NULL, NULL)
+        != 0) {
+        free(mean);
+        free(cov);
+        free(V);
+        free(evals);
+        free(comp);
+        free(var);
+        free(order);
+        JS_ThrowOutOfMemory(ctx);
+        return -1;
+    }
+    denom = (double)(rows - 1u);
+    {
+        double inv_d = 1.0 / denom;
+        for (a = 0; a < cols; a++) {
+            for (b = a; b < cols; b++) {
+                double v = cov[a * cols + b] * inv_d;
+                cov[a * cols + b] = v;
+                cov[b * cols + a] = v;
+            }
+        }
+    }
+    for (a = 0; a < cols; a++) {
         if (!isfinite(cov[a * cols + a])) {
             free(mean);
             free(cov);
             free(V);
-            free(row);
+            free(evals);
             free(comp);
             free(var);
             free(order);
             JS_ThrowRangeError(ctx, "ml.fit: covariance overflowed; scale X before PCA");
             return -1;
         }
-
-    if ((uint64_t)cols * cols * cols * DYN_JACOBI_SWEEPS > (uint64_t)1 << 36) {
-        free(mean);
-        free(cov);
-        free(V);
-        free(row);
-        free(comp);
-        free(var);
-        free(order);
-        JS_ThrowRangeError(ctx,
-            "ml.fit: PCA on %zu columns exceeds the Jacobi work budget",
-            cols);
-        return -1;
     }
 
-    dyn_jacobi(cov, V, cols);
+    /* Fast O(p^3) Householder + implicit QL eigensolver (with Jacobi fallback) */
+    if (mlk_sym_eig(cov, evals, V, cols) != 0) {
+        dyn_jacobi(cov, V, cols);
+        for (a = 0; a < cols; a++)
+            evals[a] = cov[a * cols + a];
+    }
 
     for (a = 0; a < cols; a++)
         order[a] = a;
     for (a = 0; a < cols; a++) {
         size_t best = a;
-        for (b = a + 1; b < cols; b++)
-            if (cov[order[b] * cols + order[b]] > cov[order[best] * cols + order[best]])
+        for (b = a + 1u; b < cols; b++)
+            if (evals[order[b]] > evals[order[best]])
                 best = b;
         if (best != a) {
             size_t t = order[a];
@@ -137,12 +201,12 @@ static int dyn_pca_learn(JSContext* ctx, dyn_pca_t* m, const double* X,
         }
     }
     for (a = 0; a < cols; a++) {
-        double ev = cov[order[a] * cols + order[a]];
+        double ev = evals[order[a]];
         total += (ev > 0.0) ? ev : 0.0;
     }
     for (a = 0; a < want; a++) {
         size_t src = order[a];
-        double ev = cov[src * cols + src];
+        double ev = evals[src];
         double maxabs = 0.0, scale = 1.0;
         size_t maxj = 0;
         var[a] = (ev > 0.0) ? ev : 0.0;
@@ -164,7 +228,7 @@ static int dyn_pca_learn(JSContext* ctx, dyn_pca_t* m, const double* X,
     }
     free(cov);
     free(V);
-    free(row);
+    free(evals);
     free(order);
     free(m->mean);
     free(m->comp);
@@ -209,6 +273,40 @@ JSValue dyn_pca_fit(JSContext* ctx, JSValueConst this_val, int argc,
     return JS_DupValue(ctx, this_val);
 }
 
+typedef struct {
+    double* dst;
+    const double* src;
+    const double* vec;
+    size_t rows;
+    size_t cols;
+    // 1: dst = src - vec; 0: dst[i] = vec
+    int sub_mode;
+} pca_row_op_t;
+
+static void pca_row_op_worker(void* arg, unsigned worker, unsigned nworkers,
+    mlk_par_ctx_t* bar)
+{
+    const pca_row_op_t* p = (const pca_row_op_t*)arg;
+    size_t i0 = (p->rows * (size_t)worker) / (size_t)nworkers;
+    size_t i1 = (p->rows * (size_t)(worker + 1u)) / (size_t)nworkers;
+    size_t cols = p->cols;
+    const double* vec = p->vec;
+    size_t i, j;
+
+    (void)bar;
+    if (p->sub_mode) {
+        for (i = i0; i < i1; i++) {
+            const double* si = p->src + i * cols;
+            double* di = p->dst + i * cols;
+            for (j = 0; j < cols; j++)
+                di[j] = si[j] - vec[j];
+        }
+    } else {
+        for (i = i0; i < i1; i++)
+            memcpy(p->dst + i * cols, vec, cols * sizeof(double));
+    }
+}
+
 static JSValue dyn_pca_apply(JSContext* ctx, JSValueConst this_val, int argc,
     JSValueConst* argv, int mode, int into)
 {
@@ -216,10 +314,9 @@ static JSValue dyn_pca_apply(JSContext* ctx, JSValueConst this_val, int argc,
         return JS_EXCEPTION;
     dyn_pca_t* m;
     dyn_matrix_t mx = { 0 };
-    double *out = NULL, *row = NULL;
-    size_t rows, i, j, a, in_cols, out_cols;
+    double* out = NULL;
+    size_t rows, in_cols, out_cols;
     int flat;
-    JSValue result;
     JSValueConst xa, rows_arg, cols_arg;
 
     dyn_ml_into_args(into, argc, argv, &xa, &rows_arg, &cols_arg);
@@ -269,45 +366,81 @@ static JSValue dyn_pca_apply(JSContext* ctx, JSValueConst this_val, int argc,
             return JS_EXCEPTION;
         }
     } else {
-        out = (double*)malloc((rows * out_cols != 0 ? rows * out_cols : 1) * sizeof(double));
-    }
-    row = (double*)malloc((m->n_features ? m->n_features : 1) * sizeof(double));
-    if (!out || !row) {
-        if (!into)
-            free(out);
-        free(row);
-        dyn_matrix_free(&mx);
-        return JS_ThrowOutOfMemory(ctx);
+        out = (double*)malloc((rows * out_cols != 0 ? rows * out_cols : 1u) * sizeof(double));
+        if (!out) {
+            dyn_matrix_free(&mx);
+            return JS_ThrowOutOfMemory(ctx);
+        }
     }
     dyn_fiber_offload();
     if (mode == DYN_PCA_INV) {
-        for (i = 0; i < rows; i++) {
-            const double* pi = mx.data + i * in_cols;
-            double* oi = out + i * out_cols;
-            for (j = 0; j < out_cols; j++)
-                oi[j] = m->mean[j];
-            for (a = 0; a < m->n_components; a++)
-                dyn_ml_axpy(oi, pi[a], m->comp + a * m->n_features,
-                    m->n_features);
-        }
+        /* out = X_proj * comp + mean (fused GEMM with beta=1) */
+        pca_row_op_t op;
+        unsigned nw = (rows * out_cols >= 32768u && rows >= 256u)
+            ? mlk_par_plan(rows, 256u, 0u)
+            : 1u;
+        op.dst = out;
+        op.src = NULL;
+        op.vec = m->mean;
+        op.rows = rows;
+        op.cols = out_cols;
+        op.sub_mode = 0;
+        mlk_par_run(nw, pca_row_op_worker, &op);
+        mlk_gemm_nn(mx.data, in_cols, m->comp, m->n_features,
+            out, out_cols, rows, out_cols, in_cols, 1.0, 1.0);
+    } else if (mx.owned) {
+        /* Center mx.data in-place, then multiply by comp^T via blocked SIMD GEMM */
+        pca_row_op_t op;
+        unsigned nw = (rows * in_cols >= 32768u && rows >= 256u)
+            ? mlk_par_plan(rows, 256u, 0u)
+            : 1u;
+        op.dst = mx.data;
+        op.src = mx.data;
+        op.vec = m->mean;
+        op.rows = rows;
+        op.cols = in_cols;
+        op.sub_mode = 1;
+        mlk_par_run(nw, pca_row_op_worker, &op);
+        mlk_gemm_nt(mx.data, in_cols, m->comp, m->n_features,
+            out, out_cols, rows, out_cols, in_cols, 1.0, 0.0);
     } else {
-        for (i = 0; i < rows; i++) {
-            const double* xi = mx.data + i * in_cols;
-            double* oi = out + i * out_cols;
-            for (j = 0; j < in_cols; j++)
-                row[j] = xi[j] - m->mean[j];
-            for (a = 0; a < out_cols; a++)
-                oi[a] = dyn_ml_dot(row, m->comp + a * m->n_features,
-                    m->n_features);
+        /* Borrowed input buffer: tile centered blocks of 256 rows -> GEMM */
+        size_t blk = 256u;
+        if (blk > rows)
+            blk = rows;
+        {
+            size_t tmp_n = blk * in_cols;
+            double* tmp = (double*)malloc((tmp_n != 0 ? tmp_n : 1u) * sizeof(double));
+            size_t r0;
+            if (!tmp) {
+                if (!into)
+                    free(out);
+                dyn_matrix_free(&mx);
+                return JS_ThrowOutOfMemory(ctx);
+            }
+            for (r0 = 0; r0 < rows; r0 += blk) {
+                size_t nb = (rows - r0 < blk) ? (rows - r0) : blk;
+                pca_row_op_t op;
+                unsigned nw = (nb * in_cols >= 16384u && nb >= 64u)
+                    ? mlk_par_plan(nb, 64u, 0u)
+                    : 1u;
+                op.dst = tmp;
+                op.src = mx.data + r0 * in_cols;
+                op.vec = m->mean;
+                op.rows = nb;
+                op.cols = in_cols;
+                op.sub_mode = 1;
+                mlk_par_run(nw, pca_row_op_worker, &op);
+                mlk_gemm_nt(tmp, in_cols, m->comp, m->n_features,
+                    out + r0 * out_cols, out_cols, nb, out_cols, in_cols, 1.0, 0.0);
+            }
+            free(tmp);
         }
     }
     dyn_matrix_free(&mx);
-    free(row);
     if (into)
         return JS_NewInt64(ctx, (int64_t)rows);
-    result = dyn_ml_matrix_to_js(ctx, out, rows, out_cols, flat);
-    free(out);
-    return result;
+    return dyn_ml_matrix_to_js_take(ctx, out, rows, out_cols, flat);
 }
 
 JSValue dyn_pca_transform(JSContext* ctx, JSValueConst t, int argc,

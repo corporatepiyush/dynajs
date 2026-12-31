@@ -141,17 +141,41 @@ JSValue dyn_ml_stratified_kfold(JSContext* ctx, JSValueConst this_val,
     y = (double*)malloc(n * sizeof(double));
     if (!y)
         return JS_ThrowOutOfMemory(ctx);
-    for (i = 0; i < n; i++) {
-        JSValue e = JS_GetPropertyUint32(ctx, argv[0], (uint32_t)i);
-        if (JS_IsException(e) || JS_ToFloat64(ctx, &y[i], e)) {
-            JS_FreeValue(ctx, e);
-            free(y);
-            return JS_EXCEPTION;
-        }
-        JS_FreeValue(ctx, e);
-        if (!isfinite(y[i])) {
-            free(y);
-            return JS_ThrowRangeError(ctx, "ml.stratifiedKFold: labels must be finite");
+    {
+        JSValue* fv = NULL;
+        uint32_t fc = 0;
+        int fast;
+        dyn_fiber_onjs();
+        fast = JS_GetFastArray(ctx, argv[0], &fv, &fc) && (size_t)fc >= n;
+        for (i = 0; i < n; i++) {
+            double v;
+            if (fast) {
+                int tag = JS_VALUE_GET_TAG(fv[i]);
+                if (tag == JS_TAG_INT) {
+                    v = (double)JS_VALUE_GET_INT(fv[i]);
+                    goto got_y;
+                }
+                if (JS_TAG_IS_FLOAT64(tag)) {
+                    v = JS_VALUE_GET_FLOAT64(fv[i]);
+                    goto got_y;
+                }
+            }
+            {
+                JSValue e = (JS_GetPropertyUint32)(ctx, argv[0], (uint32_t)i);
+                if (JS_IsException(e) || (JS_ToFloat64)(ctx, &v, e)) {
+                    (JS_FreeValue)(ctx, e);
+                    free(y);
+                    return JS_EXCEPTION;
+                }
+                (JS_FreeValue)(ctx, e);
+                fast = JS_GetFastArray(ctx, argv[0], &fv, &fc) && (size_t)fc >= n;
+            }
+        got_y:
+            if (!isfinite(v)) {
+                free(y);
+                return (JS_ThrowRangeError)(ctx, "ml.stratifiedKFold: labels must be finite");
+            }
+            y[i] = v;
         }
     }
 
@@ -178,6 +202,7 @@ JSValue dyn_ml_stratified_kfold(JSContext* ctx, JSValueConst this_val,
     {
         dyn_tree_kv_t* kv = (dyn_tree_kv_t*)malloc(n * sizeof(*kv));
         size_t run, pos, cnt;
+        int sorted = 0;
         if (!kv) {
             free(y);
             free(idx);
@@ -189,8 +214,17 @@ JSValue dyn_ml_stratified_kfold(JSContext* ctx, JSValueConst this_val,
         for (i = 0; i < n; i++) {
             kv[i].key = y[idx[i]];
             kv[i].row = (uint32_t)i;
+            kv[i].pad = 0u;
         }
-        dyn_ml_isort(kv, n, sizeof(*kv), dyn_ml_kv_cmp);
+        if (n >= 256u) {
+            dyn_tree_kv_t* tmp = (dyn_tree_kv_t*)malloc(n * sizeof(*tmp));
+            if (tmp) {
+                sorted = (dyn_ml_kv_radix_buf(kv, n, tmp) == 0);
+                free(tmp);
+            }
+        }
+        if (!sorted)
+            dyn_ml_isort(kv, n, sizeof(*kv), dyn_ml_kv_cmp);
         run = 0;
         while (run < n) {
             double k0 = kv[run].key;
@@ -252,10 +286,11 @@ JSValue dyn_ml_cross_val_score(JSContext* ctx, JSValueConst this_val,
 {
     dyn_matrix_t mx = { 0 };
     double *y = NULL, *scores = NULL;
+    dyn_ml_fold_t* fold_arr = NULL;
     JSValue folds = JS_UNDEFINED, scorer = JS_UNDEFINED, out = JS_EXCEPTION;
     JSValue onprogress = JS_UNDEFINED;
     JSValueConst opts = argc > 3 ? argv[3] : JS_UNDEFINED;
-    size_t nfold, f, njobs = 1;
+    size_t nfold = 0, f, njobs = 1, wave, done_cnt = 0;
     (void)this_val;
 
     if (argc < 3 || !JS_IsFunction(ctx, argv[0]))
@@ -278,37 +313,31 @@ JSValue dyn_ml_cross_val_score(JSContext* ctx, JSValueConst this_val,
         goto done;
     if (dyn_ml_len(ctx, folds, &nfold))
         goto done;
+    if (dyn_ml_folds_extract(ctx, folds, nfold, mx.rows, &fold_arr))
+        goto done;
     scores = (double*)malloc((nfold ? nfold : 1) * sizeof(double));
     if (!scores) {
         JS_ThrowOutOfMemory(ctx);
         goto done;
     }
-    for (f = 0; f < nfold; f++) {
-        JSValue fold = JS_GetPropertyUint32(ctx, folds, (uint32_t)f);
-        JSValue trv, tev;
-        uint32_t *tr = NULL, *te = NULL;
-        size_t ntr = 0, nte = 0;
-        int bad;
-        if (JS_IsException(fold))
-            goto done;
-        trv = JS_GetPropertyStr(ctx, fold, "train");
-        tev = JS_GetPropertyStr(ctx, fold, "test");
-        JS_FreeValue(ctx, fold);
-        bad = JS_IsException(trv) || JS_IsException(tev) || dyn_ml_read_idx(ctx, trv, &tr, &ntr, mx.rows) || dyn_ml_read_idx(ctx, tev, &te, &nte, mx.rows);
-        JS_FreeValue(ctx, trv);
-        JS_FreeValue(ctx, tev);
-        if (bad || dyn_ml_score_fold(ctx, argv[0], scorer, &mx, y, tr, ntr, te, nte, &scores[f])) {
-            free(tr);
-            free(te);
-            goto done;
+    wave = njobs > 64u ? 64u : njobs;
+    if (wave < 1u)
+        wave = 1u;
+    for (f = 0; f < nfold; f += wave) {
+        dyn_ml_eval_task_t tasks[64];
+        size_t b, nb = (nfold - f < wave) ? (nfold - f) : wave;
+        for (b = 0; b < nb; b++) {
+            tasks[b].fold_idx = f + b;
+            tasks[b].params = JS_UNDEFINED;
+            tasks[b].score_out = &scores[f + b];
         }
-        free(tr);
-        free(te);
-        if (dyn_ml_progress(ctx, onprogress, f + 1, nfold))
+        if (dyn_ml_eval_batch(ctx, argv[0], 0, scorer, onprogress, &mx, y,
+                fold_arr, tasks, nb, &done_cnt, nfold))
             goto done;
     }
     out = dyn_ml_doubles_to_js(ctx, scores, nfold);
 done:
+    dyn_ml_folds_free(fold_arr, nfold);
     dyn_matrix_free(&mx);
     free(y);
     free(scores);

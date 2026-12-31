@@ -133,16 +133,290 @@ JSValue dyn_logreg_ctor(JSContext* ctx, JSValueConst new_target,
     return dyn_res_wrap(ctx, new_target, dyn_logreg_class_id, m, dyn_logreg_dispose);
 }
 
+static size_t logreg_find_class(const double* classes, size_t n_classes, double yv)
+{
+    size_t lo = 0, hi = n_classes;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2u;
+        if (classes[mid] < yv)
+            lo = mid + 1u;
+        else
+            hi = mid;
+    }
+    return lo < n_classes ? lo : 0u;
+}
+
+typedef struct {
+    const double* X;
+    const dyn_csr_t* S;
+    const uint8_t* rowlab;
+    const double* roww;
+    double* w;
+    double* b;
+    // nworkers * n_out * cols
+    double* gw_slab;
+    // nworkers * n_out
+    double* gb_slab;
+    size_t rows;
+    size_t cols;
+    size_t n_out;
+    size_t max_iter;
+    double wsum;
+    double lr;
+    double tol;
+    double l1p;
+    double l2p;
+    size_t n_iter;
+    int converged;
+    int cancelled;
+    int stop;
+} logreg_gd_par_t;
+
+static void logreg_gd_worker(void* arg, unsigned worker, unsigned nworkers,
+    mlk_par_ctx_t* bar)
+{
+    logreg_gd_par_t* s = (logreg_gd_par_t*)arg;
+    const double* X = s->X;
+    const dyn_csr_t* S = s->S;
+    const uint8_t* rowlab = s->rowlab;
+    const double* roww = s->roww;
+    size_t rows = s->rows;
+    size_t cols = s->cols;
+    size_t n_out = s->n_out;
+    size_t gsize = n_out * cols;
+    size_t i0 = (rows * (size_t)worker) / (size_t)nworkers;
+    size_t i1 = (rows * (size_t)(worker + 1u)) / (size_t)nworkers;
+    double* gw_t = s->gw_slab + (size_t)worker * gsize;
+    double* gb_t = s->gb_slab + (size_t)worker * n_out;
+    double p_buf[256];
+    double z4_buf[4 * 256];
+    size_t it;
+
+    if (worker == 0u && dyn_fiber_cancel_state() > 0) {
+        s->cancelled = 1;
+        s->stop = 1;
+    }
+    mlk_par_barrier(bar);
+    if (s->stop)
+        return;
+
+    for (it = 0; it < s->max_iter; it++) {
+        const double* w = s->w;
+        const double* b = s->b;
+        size_t i, k;
+
+        memset(gw_t, 0, gsize * sizeof(double));
+        memset(gb_t, 0, n_out * sizeof(double));
+
+        if (S) {
+            for (i = i0; i < i1; i++) {
+                const double* sv = S->val + S->ptr[i];
+                const uint32_t* sc = S->col + S->ptr[i];
+                size_t nz = S->ptr[i + 1u] - S->ptr[i];
+                size_t label = rowlab[i];
+                double weight = roww ? roww[i] : 1.0;
+                if (n_out == 1u) {
+                    double z = b[0] + dyn_csr_dot(sv, sc, nz, w);
+                    double err = (dyn_sigmoid(z) - (label == 1u ? 1.0 : 0.0)) * weight;
+                    dyn_csr_axpy(gw_t, err, sv, sc, nz);
+                    gb_t[0] += err;
+                } else {
+                    double mx = 0.0, sum = 0.0;
+                    for (k = 0; k < n_out; k++) {
+                        p_buf[k] = b[k] + dyn_csr_dot(sv, sc, nz, w + k * cols);
+                        if (k == 0u || p_buf[k] > mx)
+                            mx = p_buf[k];
+                    }
+                    for (k = 0; k < n_out; k++) {
+                        p_buf[k] = exp(p_buf[k] - mx);
+                        sum += p_buf[k];
+                    }
+                    {
+                        double inv_sum = 1.0 / sum;
+                        for (k = 0; k < n_out; k++) {
+                            double err = (p_buf[k] * inv_sum - (k == label ? 1.0 : 0.0)) * weight;
+                            dyn_csr_axpy(gw_t + k * cols, err, sv, sc, nz);
+                            gb_t[k] += err;
+                        }
+                    }
+                }
+            }
+        } else if (n_out == 1u) {
+            double b0 = b[0];
+            double gb0 = 0.0;
+            i = i0;
+            for (; i + 4u <= i1; i += 4u) {
+                const double* x0 = X + i * cols;
+                const double* x1 = x0 + cols;
+                const double* x2 = x1 + cols;
+                const double* x3 = x2 + cols;
+                double d4[4];
+                double e0, e1, e2, e3;
+                mlk_dot4(x0, x1, x2, x3, w, cols, d4);
+                e0 = dyn_sigmoid(b0 + d4[0]) - (rowlab[i] == 1u ? 1.0 : 0.0);
+                e1 = dyn_sigmoid(b0 + d4[1]) - (rowlab[i + 1u] == 1u ? 1.0 : 0.0);
+                e2 = dyn_sigmoid(b0 + d4[2]) - (rowlab[i + 2u] == 1u ? 1.0 : 0.0);
+                e3 = dyn_sigmoid(b0 + d4[3]) - (rowlab[i + 3u] == 1u ? 1.0 : 0.0);
+                if (roww) {
+                    e0 *= roww[i];
+                    e1 *= roww[i + 1u];
+                    e2 *= roww[i + 2u];
+                    e3 *= roww[i + 3u];
+                }
+                mlk_axpy4(gw_t, e0, x0, e1, x1, e2, x2, e3, x3, cols);
+                gb0 += (e0 + e1) + (e2 + e3);
+            }
+            for (; i < i1; i++) {
+                const double* xi = X + i * cols;
+                double weight = roww ? roww[i] : 1.0;
+                double z = b0 + dyn_ml_dot(w, xi, cols);
+                double err = (dyn_sigmoid(z) - (rowlab[i] == 1u ? 1.0 : 0.0)) * weight;
+                dyn_ml_axpy(gw_t, err, xi, cols);
+                gb0 += err;
+            }
+            gb_t[0] = gb0;
+        } else {
+            i = i0;
+            for (; i + 4u <= i1; i += 4u) {
+                const double* x0 = X + i * cols;
+                const double* x1 = x0 + cols;
+                const double* x2 = x1 + cols;
+                const double* x3 = x2 + cols;
+                size_t r;
+                for (k = 0; k < n_out; k++) {
+                    double d4[4];
+                    double bk = b[k];
+                    mlk_dot4(x0, x1, x2, x3, w + k * cols, cols, d4);
+                    z4_buf[k] = bk + d4[0];
+                    z4_buf[n_out + k] = bk + d4[1];
+                    z4_buf[2u * n_out + k] = bk + d4[2];
+                    z4_buf[3u * n_out + k] = bk + d4[3];
+                }
+                for (r = 0; r < 4u; r++) {
+                    double* zr = z4_buf + r * n_out;
+                    double mx = zr[0], sum = 0.0, inv_sum;
+                    size_t lab = rowlab[i + r];
+                    double wt = roww ? roww[i + r] : 1.0;
+                    for (k = 1u; k < n_out; k++)
+                        if (zr[k] > mx)
+                            mx = zr[k];
+                    for (k = 0; k < n_out; k++) {
+                        zr[k] = exp(zr[k] - mx);
+                        sum += zr[k];
+                    }
+                    inv_sum = 1.0 / sum;
+                    for (k = 0; k < n_out; k++) {
+                        double err = (zr[k] * inv_sum - (k == lab ? 1.0 : 0.0)) * wt;
+                        zr[k] = err;
+                        gb_t[k] += err;
+                    }
+                }
+                for (k = 0; k < n_out; k++) {
+                    mlk_axpy4(gw_t + k * cols,
+                        z4_buf[k], x0,
+                        z4_buf[n_out + k], x1,
+                        z4_buf[2u * n_out + k], x2,
+                        z4_buf[3u * n_out + k], x3,
+                        cols);
+                }
+            }
+            for (; i < i1; i++) {
+                const double* xi = X + i * cols;
+                size_t label = rowlab[i];
+                double weight = roww ? roww[i] : 1.0;
+                double mx = 0.0, sum = 0.0, inv_sum;
+                for (k = 0; k < n_out; k++) {
+                    p_buf[k] = b[k] + dyn_ml_dot(w + k * cols, xi, cols);
+                    if (k == 0u || p_buf[k] > mx)
+                        mx = p_buf[k];
+                }
+                for (k = 0; k < n_out; k++) {
+                    p_buf[k] = exp(p_buf[k] - mx);
+                    sum += p_buf[k];
+                }
+                inv_sum = 1.0 / sum;
+                for (k = 0; k < n_out; k++) {
+                    double err = (p_buf[k] * inv_sum - (k == label ? 1.0 : 0.0)) * weight;
+                    dyn_ml_axpy(gw_t + k * cols, err, xi, cols);
+                    gb_t[k] += err;
+                }
+            }
+        }
+
+        mlk_par_barrier(bar);
+
+        if (worker == 0u) {
+            double* gw0 = s->gw_slab;
+            double* gb0 = s->gb_slab;
+            double inv_wsum = 1.0 / s->wsum;
+            double lr = s->lr;
+            double inv_lr = 1.0 / lr;
+            double l1t = lr * s->l1p;
+            double l2inv = (s->l2p != 0.0) ? (1.0 / (1.0 + lr * s->l2p)) : 1.0;
+            double maxgrad = 0.0;
+            unsigned tw;
+            size_t j;
+
+            for (tw = 1u; tw < nworkers; tw++) {
+                const double* gwt = s->gw_slab + (size_t)tw * gsize;
+                const double* gbt = s->gb_slab + (size_t)tw * n_out;
+                dyn_ml_axpy(gw0, 1.0, gwt, gsize);
+                for (k = 0; k < n_out; k++)
+                    gb0[k] += gbt[k];
+            }
+
+            for (k = 0; k < n_out; k++) {
+                double* wk = s->w + k * cols;
+                const double* gwk = gw0 + k * cols;
+                for (j = 0; j < cols; j++) {
+                    double before = wk[j];
+                    double v = before - lr * (gwk[j] * inv_wsum);
+                    double eff;
+                    if (s->l1p != 0.0)
+                        v = v > l1t ? v - l1t : (v < -l1t ? v + l1t : 0.0);
+                    if (s->l2p != 0.0)
+                        v *= l2inv;
+                    wk[j] = v;
+                    eff = fabs((before - v) * inv_lr);
+                    if (eff > maxgrad)
+                        maxgrad = eff;
+                }
+                {
+                    double g = gb0[k] * inv_wsum;
+                    s->b[k] -= lr * g;
+                    if (fabs(g) > maxgrad)
+                        maxgrad = fabs(g);
+                }
+            }
+            s->n_iter = it + 1u;
+            if (maxgrad < s->tol) {
+                s->converged = 1;
+                s->stop = 1;
+            } else if (dyn_fiber_cancel_state() > 0) {
+                s->cancelled = 1;
+                s->stop = 1;
+            }
+        }
+        mlk_par_barrier(bar);
+        if (s->stop)
+            return;
+    }
+}
+
 static int dyn_logreg_train_w(JSContext* ctx, dyn_logreg_t* m, const double* X,
     const double* y, size_t rows, size_t cols,
     const double* sw, const dyn_csr_t* S)
 {
-    double *w = NULL, *gw = NULL, *b = NULL, *gb = NULL, *classes = NULL;
-    double *cw = NULL, *p = NULL;
-    size_t n_classes, n_out, i, j, k, it;
+    double *w = NULL, *b = NULL, *classes = NULL;
+    double *cw = NULL, *gw_slab = NULL, *gb_slab = NULL;
+    uint8_t* rowlab = NULL;
+    double* roww = NULL;
+    size_t* ccnt = NULL;
+    size_t n_classes, n_out, i, k;
     int rc = -1;
     double wsum = 0.0;
     double l1p, l2p;
+    unsigned nw;
 
     n_classes = dyn_ml_classes(ctx, y, rows, &classes);
     if (n_classes == 0)
@@ -171,49 +445,37 @@ static int dyn_logreg_train_w(JSContext* ctx, dyn_logreg_t* m, const double* X,
         l2p = m->l2;
     }
 
-    uint8_t* rowlab = NULL;
-    double* roww = NULL;
+    {
+        size_t work = S ? S->nnz * n_out : rows * cols * n_out;
+        nw = (work >= 262144u && rows >= 512u) ? mlk_par_plan(rows, 256u, 64u) : 1u;
+        /* Cap per-worker gradient memory to avoid excessive RAM on wide sparse models */
+        while (nw > 1u && dyn_sat_mul3((size_t)nw, dyn_sat_mul(n_out, cols), sizeof(double)) > (size_t)32u * 1024u * 1024u)
+            nw /= 2u;
+    }
 
-    w = (double*)calloc(dyn_sat_mul(n_out, cols), sizeof(double));
-    gw = (double*)malloc(dyn_sat_mul3(n_out, cols, sizeof(double)));
-    b = (double*)calloc(n_out, sizeof(double));
-    gb = (double*)malloc(n_out * sizeof(double));
-    cw = (double*)malloc(n_classes * sizeof(double));
-    p = (double*)malloc(n_out * sizeof(double));
-    rowlab = (uint8_t*)malloc(rows ? rows : 1);
-    roww = (double*)malloc((rows ? rows : 1) * sizeof(double));
-    if (!w)
-        goto oom;
-    if (!gw)
-        goto oom;
-    if (!b)
-        goto oom;
-    if (!gb)
-        goto oom;
-    if (!cw)
-        goto oom;
-    if (!p)
-        goto oom;
-    if (!rowlab)
-        goto oom;
-    if (!roww)
-        goto oom;
-    goto alloc_ok;
-oom:
-    JS_ThrowOutOfMemory(ctx);
-    goto done;
-alloc_ok:
-
-    for (k = 0; k < n_classes; k++)
-        cw[k] = 1.0;
-    if (m->balanced) {
-        for (k = 0; k < n_classes; k++) {
-            size_t cnt = 0;
-            for (i = 0; i < rows; i++)
-                if (y[i] == classes[k])
-                    cnt++;
-            cw[k] = cnt ? (double)rows / ((double)n_classes * (double)cnt) : 1.0;
+    {
+        size_t w_elems = dyn_sat_mul(n_out, cols);
+        if (w_elems > SIZE_MAX / sizeof(double)) {
+            JS_ThrowOutOfMemory(ctx);
+            return -1;
         }
+        w = (double*)calloc(w_elems ? w_elems : 1u, sizeof(double));
+    }
+    b = (double*)calloc(n_out, sizeof(double));
+    gw_slab = (double*)malloc(dyn_sat_mul3((size_t)nw, dyn_sat_mul(n_out, cols), sizeof(double)));
+    gb_slab = (double*)malloc(dyn_sat_mul3((size_t)nw, n_out, sizeof(double)));
+    rowlab = (uint8_t*)malloc(rows ? rows : 1u);
+    if (sw || m->balanced)
+        roww = (double*)malloc((rows ? rows : 1u) * sizeof(double));
+    if (m->balanced) {
+        cw = (double*)malloc(n_classes * sizeof(double));
+        ccnt = (size_t*)calloc(n_classes, sizeof(size_t));
+    }
+    if (!w || !b || !gw_slab || !gb_slab || !rowlab
+        || ((sw || m->balanced) && !roww)
+        || (m->balanced && (!cw || !ccnt))) {
+        JS_ThrowOutOfMemory(ctx);
+        goto done;
     }
 
     if (sw) {
@@ -223,116 +485,53 @@ alloc_ok:
         wsum = (double)rows;
     }
 
+    for (i = 0; i < rows; i++) {
+        size_t lab = logreg_find_class(classes, n_classes, y[i]);
+        rowlab[i] = (uint8_t)lab;
+        if (ccnt)
+            ccnt[lab]++;
+    }
+    if (m->balanced) {
+        for (k = 0; k < n_classes; k++)
+            cw[k] = ccnt[k] ? (double)rows / ((double)n_classes * (double)ccnt[k]) : 1.0;
+        for (i = 0; i < rows; i++)
+            roww[i] = sw ? cw[rowlab[i]] * sw[i] : cw[rowlab[i]];
+    } else if (sw) {
+        memcpy(roww, sw, rows * sizeof(double));
+    }
+
     {
-        size_t r_;
-        for (r_ = 0; r_ < rows; r_++) {
-            size_t lab = 0;
-            for (k = 0; k < n_classes; k++)
-                if (y[r_] == classes[k]) {
-                    lab = k;
-                    break;
-                }
-            rowlab[r_] = (uint8_t)lab;
-            roww[r_] = sw ? cw[lab] * sw[r_] : cw[lab];
+        logreg_gd_par_t s;
+        s.X = X;
+        s.S = S;
+        s.rowlab = rowlab;
+        s.roww = roww;
+        s.w = w;
+        s.b = b;
+        s.gw_slab = gw_slab;
+        s.gb_slab = gb_slab;
+        s.rows = rows;
+        s.cols = cols;
+        s.n_out = n_out;
+        s.max_iter = m->max_iter;
+        s.wsum = wsum;
+        s.lr = m->lr;
+        s.tol = m->tol;
+        s.l1p = l1p;
+        s.l2p = l2p;
+        s.n_iter = 0;
+        s.converged = 0;
+        s.cancelled = 0;
+        s.stop = 0;
+
+        mlk_par_run(nw, logreg_gd_worker, &s);
+        if (s.cancelled) {
+            if (JS_CheckInterrupt(ctx))
+                goto done;
         }
+        m->n_iter = s.n_iter;
+        m->converged = s.converged;
     }
-
-    for (it = 0; it < m->max_iter; it++) {
-        double maxgrad = 0.0;
-        if (JS_CheckInterrupt(ctx))
-            goto done;
-        for (j = 0; j < n_out * cols; j++)
-            gw[j] = 0.0;
-        for (k = 0; k < n_out; k++)
-            gb[k] = 0.0;
-
-        for (i = 0; i < rows; i++) {
-            const double* xi = S ? NULL : X + i * cols;
-            size_t label = rowlab[i];
-            double weight = roww[i];
-            if (S) {
-                const double* sv = S->val + S->ptr[i];
-                const uint32_t* sc = S->col + S->ptr[i];
-                size_t nz = S->ptr[i + 1] - S->ptr[i];
-                if (n_out == 1) {
-                    double z = b[0] + dyn_csr_dot(sv, sc, nz, w);
-                    double err = (dyn_sigmoid(z) - (label == 1 ? 1.0 : 0.0)) * weight;
-                    dyn_csr_axpy(gw, err, sv, sc, nz);
-                    gb[0] += err;
-                } else {
-                    double mx = 0.0, sum = 0.0;
-                    for (k = 0; k < n_out; k++) {
-                        p[k] = b[k] + dyn_csr_dot(sv, sc, nz, w + k * cols);
-                        if (k == 0 || p[k] > mx)
-                            mx = p[k];
-                    }
-                    for (k = 0; k < n_out; k++) {
-                        p[k] = exp(p[k] - mx);
-                        sum += p[k];
-                    }
-                    for (k = 0; k < n_out; k++) {
-                        double err = (p[k] / sum - (k == label ? 1.0 : 0.0)) * weight;
-                        dyn_csr_axpy(gw + k * cols, err, sv, sc, nz);
-                        gb[k] += err;
-                    }
-                }
-            } else if (n_out == 1) {
-                double z = b[0] + dyn_ml_dot(w, xi, cols);
-                double err = (dyn_sigmoid(z) - (label == 1 ? 1.0 : 0.0)) * weight;
-                dyn_ml_axpy(gw, err, xi, cols);
-                gb[0] += err;
-            } else {
-                double mx = 0.0, sum = 0.0;
-                for (k = 0; k < n_out; k++) {
-                    p[k] = b[k] + dyn_ml_dot(w + k * cols, xi, cols);
-                    if (k == 0 || p[k] > mx)
-                        mx = p[k];
-                }
-                for (k = 0; k < n_out; k++) {
-                    p[k] = exp(p[k] - mx);
-                    sum += p[k];
-                }
-                for (k = 0; k < n_out; k++) {
-                    double err = (p[k] / sum - (k == label ? 1.0 : 0.0)) * weight;
-                    dyn_ml_axpy(gw + k * cols, err, xi, cols);
-                    gb[k] += err;
-                }
-            }
-        }
-
-        for (k = 0; k < n_out; k++) {
-            for (j = 0; j < cols; j++) {
-                size_t idx = k * cols + j;
-                double g = gw[idx] / wsum;
-                double v = w[idx] - m->lr * g, before = w[idx];
-                if (l1p != 0.0) {
-                    double t = m->lr * l1p;
-                    v = v > t ? v - t : (v < -t ? v + t : 0.0);
-                }
-                if (l2p != 0.0)
-                    v /= 1.0 + m->lr * l2p;
-                w[idx] = v;
-                {
-                    double eff = (before - v) / m->lr;
-                    if (fabs(eff) > maxgrad)
-                        maxgrad = fabs(eff);
-                }
-            }
-            {
-                double g = gb[k] / wsum;
-                b[k] -= m->lr * g;
-                if (fabs(g) > maxgrad)
-                    maxgrad = fabs(g);
-            }
-        }
-        m->n_iter = it + 1;
-        if (maxgrad < m->tol) {
-            m->converged = 1;
-            break;
-        }
-    }
-    if (m->n_iter >= m->max_iter && !m->converged)
-        m->converged = 0;
 
     free(m->coef);
     free(m->intercept);
@@ -350,23 +549,15 @@ alloc_ok:
     rc = 0;
 done:
     free(w);
-    free(gw);
     free(b);
-    free(gb);
+    free(gw_slab);
+    free(gb_slab);
     free(cw);
-    free(p);
+    free(ccnt);
     free(classes);
     free(rowlab);
     free(roww);
     return rc;
-}
-
-static void dyn_logreg_scores(const dyn_logreg_t* m, const double* xi,
-    size_t cols, double* out)
-{
-    size_t k;
-    for (k = 0; k < m->n_out; k++)
-        out[k] = m->intercept[k] + dyn_ml_dot(m->coef + k * cols, xi, cols);
 }
 
 JSValue dyn_logreg_fit(JSContext* ctx, JSValueConst this_val,
@@ -447,6 +638,167 @@ JSValue dyn_logreg_fit(JSContext* ctx, JSValueConst this_val,
     return JS_DupValue(ctx, this_val);
 }
 
+typedef struct {
+    const dyn_logreg_t* m;
+    const double* X;
+    const dyn_csr_t* S;
+    double* yout;
+    size_t rows;
+    int proba;
+} logreg_pred_par_t;
+
+static void logreg_pred_worker(void* arg, unsigned worker, unsigned nworkers,
+    mlk_par_ctx_t* bar)
+{
+    const logreg_pred_par_t* p = (const logreg_pred_par_t*)arg;
+    const dyn_logreg_t* m = p->m;
+    const double* X = p->X;
+    const dyn_csr_t* S = p->S;
+    double* yout = p->yout;
+    size_t cols = m->n_features;
+    size_t n_out = m->n_out;
+    size_t K = m->n_classes;
+    size_t i0 = (p->rows * (size_t)worker) / (size_t)nworkers;
+    size_t i1 = (p->rows * (size_t)(worker + 1u)) / (size_t)nworkers;
+    double z_buf[256];
+    double z4_buf[4 * 256];
+    size_t i, k;
+
+    (void)bar;
+    if (n_out == 0u || (!S && !X))
+        return;
+    if (!S && n_out == 1u) {
+        const double* w = m->coef;
+        double b0 = m->intercept[0];
+        i = i0;
+        for (; i + 4u <= i1; i += 4u) {
+            double d4[4];
+            size_t r;
+            mlk_dot4(X + i * cols, X + (i + 1u) * cols,
+                X + (i + 2u) * cols, X + (i + 3u) * cols,
+                w, cols, d4);
+            if (p->proba) {
+                for (r = 0; r < 4u; r++) {
+                    double p1 = dyn_sigmoid(b0 + d4[r]);
+                    yout[(i + r) * K + 0u] = 1.0 - p1;
+                    yout[(i + r) * K + 1u] = p1;
+                }
+            } else {
+                for (r = 0; r < 4u; r++)
+                    yout[i + r] = m->classes[(b0 + d4[r]) > 0.0 ? 1u : 0u];
+            }
+        }
+        for (; i < i1; i++) {
+            double z = b0 + dyn_ml_dot(w, X + i * cols, cols);
+            if (p->proba) {
+                double p1 = dyn_sigmoid(z);
+                yout[i * K + 0u] = 1.0 - p1;
+                yout[i * K + 1u] = p1;
+            } else {
+                yout[i] = m->classes[z > 0.0 ? 1u : 0u];
+            }
+        }
+        return;
+    }
+
+    if (!S && n_out > 1u) {
+        i = i0;
+        for (; i + 4u <= i1; i += 4u) {
+            const double* x0 = X + i * cols;
+            const double* x1 = x0 + cols;
+            const double* x2 = x1 + cols;
+            const double* x3 = x2 + cols;
+            size_t r;
+            for (k = 0; k < n_out; k++) {
+                double d4[4];
+                double bk = m->intercept[k];
+                mlk_dot4(x0, x1, x2, x3, m->coef + k * cols, cols, d4);
+                z4_buf[k] = bk + d4[0];
+                z4_buf[n_out + k] = bk + d4[1];
+                z4_buf[2u * n_out + k] = bk + d4[2];
+                z4_buf[3u * n_out + k] = bk + d4[3];
+            }
+            for (r = 0; r < 4u; r++) {
+                double* zr = z4_buf + r * n_out;
+                size_t best = 0;
+                for (k = 1u; k < n_out; k++)
+                    if (zr[k] > zr[best])
+                        best = k;
+                if (!p->proba) {
+                    yout[i + r] = m->classes[best];
+                } else {
+                    double mxz = zr[best], sum = 0.0, inv_sum;
+                    for (k = 0; k < n_out; k++) {
+                        zr[k] = exp(zr[k] - mxz);
+                        sum += zr[k];
+                    }
+                    inv_sum = 1.0 / sum;
+                    for (k = 0; k < n_out; k++)
+                        yout[(i + r) * K + k] = zr[k] * inv_sum;
+                }
+            }
+        }
+        for (; i < i1; i++) {
+            const double* xi = X + i * cols;
+            size_t best = 0;
+            for (k = 0; k < n_out; k++) {
+                z_buf[k] = m->intercept[k] + dyn_ml_dot(m->coef + k * cols, xi, cols);
+                if (k > 0u && z_buf[k] > z_buf[best])
+                    best = k;
+            }
+            if (!p->proba) {
+                yout[i] = m->classes[best];
+            } else {
+                double mxz = z_buf[best], sum = 0.0, inv_sum;
+                for (k = 0; k < n_out; k++) {
+                    z_buf[k] = exp(z_buf[k] - mxz);
+                    sum += z_buf[k];
+                }
+                inv_sum = 1.0 / sum;
+                for (k = 0; k < n_out; k++)
+                    yout[i * K + k] = z_buf[k] * inv_sum;
+            }
+        }
+        return;
+    }
+
+    /* Sparse CSR path: direct dyn_csr_dot without row densification */
+    for (i = i0; i < i1; i++) {
+        const double* sv = S->val + S->ptr[i];
+        const uint32_t* sc = S->col + S->ptr[i];
+        size_t nz = S->ptr[i + 1u] - S->ptr[i];
+        if (n_out == 1u) {
+            double z = m->intercept[0] + dyn_csr_dot(sv, sc, nz, m->coef);
+            if (p->proba) {
+                double p1 = dyn_sigmoid(z);
+                yout[i * K + 0u] = 1.0 - p1;
+                yout[i * K + 1u] = p1;
+            } else {
+                yout[i] = m->classes[z > 0.0 ? 1u : 0u];
+            }
+        } else {
+            size_t best = 0;
+            for (k = 0; k < n_out; k++) {
+                z_buf[k] = m->intercept[k] + dyn_csr_dot(sv, sc, nz, m->coef + k * cols);
+                if (k > 0u && z_buf[k] > z_buf[best])
+                    best = k;
+            }
+            if (!p->proba) {
+                yout[i] = m->classes[best];
+            } else {
+                double mxz = z_buf[best], sum = 0.0, inv_sum;
+                for (k = 0; k < n_out; k++) {
+                    z_buf[k] = exp(z_buf[k] - mxz);
+                    sum += z_buf[k];
+                }
+                inv_sum = 1.0 / sum;
+                for (k = 0; k < n_out; k++)
+                    yout[i * K + k] = z_buf[k] * inv_sum;
+            }
+        }
+    }
+}
+
 static JSValue dyn_logreg_predict_impl(JSContext* ctx, JSValueConst this_val,
     int argc, JSValueConst* argv, int proba,
     int into)
@@ -454,9 +806,8 @@ static JSValue dyn_logreg_predict_impl(JSContext* ctx, JSValueConst this_val,
     dyn_logreg_t* m;
     dyn_matrix_t mx = { 0 };
     dyn_csr_t* S = NULL;
-    dyn_ml_row_src rs = { 0 };
-    double *yout = NULL, *z = NULL;
-    size_t rows, i, k, K;
+    double* yout = NULL;
+    size_t rows, K;
     int as_f64 = 0;
     JSValue result;
     JSValueConst xa, rows_arg, cols_arg;
@@ -500,65 +851,37 @@ static JSValue dyn_logreg_predict_impl(JSContext* ctx, JSValueConst this_val,
             return JS_EXCEPTION;
         }
     } else {
-        yout = (double*)malloc(dyn_sat_mul3(rows, proba ? K : 1, sizeof(double)));
+        size_t n_elems = proba ? dyn_sat_mul(rows, K) : rows;
+        yout = (double*)malloc(dyn_sat_mul(n_elems ? n_elems : 1u, sizeof(double)));
         if (!yout) {
             dyn_matrix_free(&mx);
             return JS_ThrowOutOfMemory(ctx);
         }
     }
-    z = (double*)calloc(m->n_out, sizeof(double));
-    if (!z) {
-        if (!into)
-            free(yout);
-        dyn_matrix_free(&mx);
-        return JS_ThrowOutOfMemory(ctx);
-    }
     dyn_fiber_offload();
-    if (dyn_ml_row_src_init(ctx, &rs, &mx, S)) {
-        free(z);
-        if (!into)
-            free(yout);
-        dyn_matrix_free(&mx);
-        return JS_EXCEPTION;
+    {
+        logreg_pred_par_t p;
+        size_t work = S ? S->nnz * m->n_out : rows * m->n_features * m->n_out;
+        unsigned nw = (work >= 32768u && rows >= 256u)
+            ? mlk_par_plan(rows, 256u, 0u)
+            : 1u;
+        p.m = m;
+        p.X = mx.data;
+        p.S = S;
+        p.yout = yout;
+        p.rows = rows;
+        p.proba = proba;
+        mlk_par_run(nw, logreg_pred_worker, &p);
     }
-    for (i = 0; i < rows; i++) {
-        dyn_logreg_scores(m, dyn_ml_row_at(&rs, i), m->n_features, z);
-        if (m->n_out == 1) {
-            if (proba) {
-                double p1 = dyn_sigmoid(z[0]);
-                yout[i * K + 0] = 1.0 - p1;
-                yout[i * K + 1] = p1;
-            } else {
-                yout[i] = m->classes[z[0] > 0.0 ? 1 : 0];
-            }
-        } else {
-            size_t best = 0;
-            for (k = 1; k < m->n_out; k++)
-                if (z[k] > z[best])
-                    best = k;
-            if (!proba) {
-                yout[i] = m->classes[best];
-            } else {
-                double mxz = z[best], sum = 0.0;
-                for (k = 0; k < m->n_out; k++) {
-                    z[k] = exp(z[k] - mxz);
-                    sum += z[k];
-                }
-                for (k = 0; k < m->n_out; k++)
-                    yout[i * K + k] = z[k] / sum;
-            }
-        }
-    }
-    dyn_ml_row_src_free(&rs);
-    free(z);
     dyn_matrix_free(&mx);
-    if (into) {
+    if (into)
         return JS_NewInt64(ctx, (int64_t)rows);
+    if (proba) {
+        result = dyn_ml_matrix_to_js(ctx, yout, rows, K, 0);
+        free(yout);
+        return result;
     }
-    result = proba ? dyn_ml_matrix_to_js(ctx, yout, rows, K, 0)
-                   : dyn_ml_predict_result(ctx, yout, rows, as_f64);
-    free(yout);
-    return result;
+    return dyn_ml_predict_result_take(ctx, yout, rows, as_f64);
 }
 
 JSValue dyn_logreg_predict(JSContext* ctx, JSValueConst this_val,
